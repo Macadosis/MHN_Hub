@@ -6865,7 +6865,7 @@ function taskPipelineCompanyKey(entry) {
 
 function taskPipelineCompanyLabel(deal) {
   const name = (deal?.company || "").trim();
-  return `(${name || "Untitled deal"})`;
+  return name || "Untitled deal";
 }
 
 function hashTaskPipelineCompanyKey(key) {
@@ -7350,11 +7350,11 @@ function renderTasksPipeline(entries) {
 
     const label = document.createElement("span");
     label.className = "tasks-pipeline-bar-label";
-    label.textContent = truncateTaskPipelineLabel(task.text);
+    label.textContent = truncateTaskPipelineLabel(taskPipelineCompanyLabel(deal));
 
     const company = document.createElement("span");
     company.className = "tasks-pipeline-bar-company";
-    company.textContent = taskPipelineCompanyLabel(deal);
+    company.textContent = `(${truncateTaskPipelineLabel(task.text)})`;
 
     text.append(label, company);
     bar.append(meta, text);
