@@ -6951,7 +6951,11 @@ function pipelineItemIsDone(item) {
   return Boolean(item.querySelector?.(".tasks-pipeline-bar.is-done"));
 }
 
-/** Open tasks first, then due date, then booked time so the earliest time sits on top. */
+function tasksPipelineWeekFocused() {
+  return tasksPipelineState.selectedWeekStart != null;
+}
+
+/** Open tasks first, then weekday, then booked time so the earliest time sits on top. */
 function comparePipelineStackOrder(a, b) {
   const aDone = pipelineItemIsDone(a);
   const bDone = pipelineItemIsDone(b);
@@ -6959,8 +6963,8 @@ function comparePipelineStackOrder(a, b) {
   return compareTasksByDue(pipelineItemDueFields(a), pipelineItemDueFields(b));
 }
 
-/** First-fit packing that keeps the given order (used for date/time sorting). */
-function packIntervalsInOrder(intervals) {
+/** Share a row whenever two bubbles do not overlap, so the eye can follow the calendar. */
+function packIntervalsEfficient(intervals) {
   const rowEnds = [];
   for (const item of intervals) {
     let row = 0;
@@ -6972,14 +6976,28 @@ function packIntervalsInOrder(intervals) {
   return rowEnds.length;
 }
 
-/** Stack tasks by due date, then booked time (earliest on top; untimed sink below that day). */
+/** One row per task, in weekday then time order, when a single week is focused. */
+function packIntervalsAsList(intervals) {
+  intervals.forEach((item, index) => {
+    item.relRow = index;
+  });
+  return intervals.length;
+}
+
+function packTaskPipelineIntervals(intervals) {
+  return tasksPipelineWeekFocused()
+    ? packIntervalsAsList(intervals)
+    : packIntervalsEfficient(intervals);
+}
+
+/** Pack the open calendar by due date. A focused week lists tasks by weekday, then time. */
 function assignTaskPipelineRows(entries, span, rowWidthPx = 720) {
   const members = entries.map((entry) => {
     const interval = measureTaskPipelineEntryInterval(entry, span, rowWidthPx);
     return { item: entry, start: interval.start, end: interval.end };
   });
   members.sort((a, b) => comparePipelineStackOrder(a.item, b.item));
-  const rowCount = packIntervalsInOrder(members);
+  const rowCount = packTaskPipelineIntervals(members);
   for (const member of members) {
     member.item._pipelineRow = member.relRow;
     member.item._pipelineStart = taskPipelineDayStart(member.item.task.dueAt);
@@ -6999,7 +7017,7 @@ function relayoutTaskPipelineBars() {
     const { start, end } = measureTaskPipelineItemInterval(item, rowWidthPx);
     return { item, start, end };
   });
-  packIntervalsInOrder(members);
+  packTaskPipelineIntervals(members);
   const laidOut = members.map((member) => ({ item: member.item, row: member.relRow }));
 
   let maxRow = -1;
