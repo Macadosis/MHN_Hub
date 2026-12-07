@@ -3846,6 +3846,11 @@ function getDashboardStats() {
     outcomeStages: DASH_OUTCOME_STAGES.map(({ id, label }) =>
       stageMetric(id, label, touchedDealsInStages(active, [id]))
     ),
+    touchedDismissed: stageMetric(
+      DISMISSED_STAGE.id,
+      "Dismissed",
+      dismissedDeals.filter(isDealTouched)
+    ),
     untouchedProspects: stageMetric("prospects", "Untouched prospects", untouchedProspects),
     dismissed: stageMetric(DISMISSED_STAGE.id, DISMISSED_STAGE.label, dismissedDeals),
   };
@@ -3942,7 +3947,7 @@ function renderDashActiveCard(stats) {
   card.append(head, renderDashTouchedFigure(stats), renderDashStageBar(stats));
 
   const list = dashEl("ul", "dash-stage-list");
-  for (const stage of stats.outcomeStages) {
+  for (const stage of touchedStageRows(stats)) {
     list.appendChild(renderDashStageRow(stage, stats.touchedCount));
   }
   card.appendChild(list);
@@ -3962,18 +3967,23 @@ function renderDashTouchedFigure(stats) {
   return figure;
 }
 
+function touchedStageRows(stats) {
+  return [...stats.outcomeStages, stats.touchedDismissed];
+}
+
 function renderDashStageBar(stats) {
   const bar = dashEl("div", "dash-bar");
   const total = stats.touchedCount;
+  const rows = touchedStageRows(stats);
   bar.setAttribute("role", "img");
   bar.setAttribute(
     "aria-label",
-    stats.outcomeStages
+    rows
       .map((stage) => `${stage.label}: ${stage.count} of ${total} touched`)
       .join(", ")
   );
 
-  for (const stage of stats.outcomeStages) {
+  for (const stage of rows) {
     if (!stage.count || !total) continue;
     const segment = dashEl("span", "dash-bar-seg");
     segment.dataset.stage = stage.id;
