@@ -3915,7 +3915,9 @@ function renderDashboard() {
     })
   );
   grid.append(renderDashActiveCard(stats), side);
-  stack.append(renderDashTrendCard(), grid);
+  const upper = dashEl("div", "dashboard-upper");
+  upper.append(renderDashTrendCard(), renderDashKpiColumn());
+  stack.append(upper, grid);
   dashboardBodyEl.appendChild(stack);
   layoutDashTrend();
 }
@@ -3925,7 +3927,7 @@ function layoutDashTrend() {
   if (!canvas) return;
   canvas.replaceChildren();
   canvas.style.width = "";
-  renderDashTrendChart(canvas, getTouchTrend());
+  renderDashTrendChart(canvas, getOutreachSnapshot());
 }
 
 let trendResizeTimer = null;
@@ -4044,25 +4046,14 @@ function renderDashCountCard({ modifier, stageId, title, metric, totalCards }) {
   return card;
 }
 
-/* Monthly outreach result.
-   Touched: the first completed task, dated by when it was marked done.
-   An open task does not count. Later completed tasks do not move the deal.
-   Interested / Committed: dated by when the deal was moved into that column.
-   Paid deals stay on the Committed line, using the date they were committed. */
+/* Outreach chart.
+   Touched = earliest completed task (not the automatic "Deal card created" note).
+   Reached Committed = ever in Committed or Paid, a commit stamp or note, or a saved schedule.
+   Reached Committed implies Reached Interested.
+   Cohort bars group deals by the month of that first completion and show how far those
+   same deals have got. Cumulative lines use the first move date. */
 
-const TREND_SERIES = [
-  { key: "touched", label: "Touched", color: "var(--accent)" },
-  { key: "interested", label: "Interested", color: "var(--stage-interested)" },
-  { key: "committed", label: "Committed", color: "var(--stage-committed)" },
-];
-
-const trendSeriesOn = {
-  touched: true,
-  interested: true,
-  committed: true,
-};
-
-let trendValueMode = "count";
+let trendBucketMode = "cohort";
 
 function taskCompletedAt(task) {
   if (!task?.done) return null;
@@ -4102,148 +4093,171 @@ function positiveTimestamp(value) {
   return Number.isFinite(at) && at > 0 ? at : null;
 }
 
-function dealInterestedAt(deal) {
-  return positiveTimestamp(deal?.interestedAt);
+function stageNoteTimes(deal, stageId) {
+  return (deal.notes || [])
+    .filter((note) => note.kind === "stage" && note.stage === stageId)
+    .map((note) => positiveTimestamp(note.createdAt))
+    .filter((at) => at != null);
 }
 
-function dealCommittedEnteredAt(deal) {
-  const entered = positiveTimestamp(deal?.committedEnteredAt);
-  if (entered != null) return entered;
-  // Older deals only stored the implementation start.
-  if (deal?.stage === "committed" || deal?.stage === "paid" || deal?.implementationDays) {
-    return positiveTimestamp(deal?.committedAt);
+function minOrNull(list) {
+  const nums = list.filter((value) => value != null);
+  return nums.length ? Math.min(...nums) : null;
+}
+
+function hasSchedule(deal) {
+  return Number(deal?.implementationDays) > 0;
+}
+
+function dealReachedCommitted(deal) {
+  return deal.stage === "committed"
+    || deal.stage === "paid"
+    || positiveTimestamp(deal.committedEnteredAt) != null
+    || hasSchedule(deal)
+    || stageNoteTimes(deal, "committed").length > 0;
+}
+
+function dealReachedInterested(deal) {
+  return dealReachedCommitted(deal)
+    || deal.stage === "interested"
+    || positiveTimestamp(deal.interestedAt) != null
+    || stageNoteTimes(deal, "interested").length > 0;
+}
+
+function dealIsLost(deal) {
+  return deal.stage === "dismissed"
+    || deal.stage === "failed"
+    || positiveTimestamp(deal.dismissedAt) != null;
+}
+
+function firstCommittedAt(deal) {
+  const at = minOrNull([
+    positiveTimestamp(deal.committedEnteredAt),
+    ...stageNoteTimes(deal, "committed"),
+  ]);
+  if (at != null) return at;
+  if (deal.stage === "committed" || deal.stage === "paid" || hasSchedule(deal)) {
+    return positiveTimestamp(deal.committedAt);
   }
   return null;
 }
 
-function emptyTrendBucket(start) {
+function firstInterestedAt(deal) {
+  const at = minOrNull([
+    positiveTimestamp(deal.interestedAt),
+    ...stageNoteTimes(deal, "interested"),
+  ]);
+  if (at != null) return at;
+  return dealReachedCommitted(deal) ? firstCommittedAt(deal) : null;
+}
+
+function describeOutreachDeal(deal) {
+  const touchedAt = firstTouchAt(deal);
+  const reachedCommitted = dealReachedCommitted(deal);
+  const reachedInterested = dealReachedInterested(deal);
+  const committedAt = firstCommittedAt(deal);
+  const interestedAt = firstInterestedAt(deal);
+  let segment = "open";
+  if (reachedCommitted) segment = "committed";
+  else if (reachedInterested) segment = "interestedOnly";
+  else if (dealIsLost(deal)) segment = "lost";
   return {
-    start,
-    touched: 0,
-    interested: 0,
-    committed: 0,
-    interestedDays: [],
-    committedDays: [],
+    touchedAt,
+    touchedMonth: touchedAt == null ? null : monthIndex(new Date(touchedAt)),
+    reachedCommitted,
+    reachedInterested,
+    committedAt,
+    interestedAt,
+    committedMonth: committedAt == null ? null : monthIndex(new Date(committedAt)),
+    interestedMonth: interestedAt == null ? null : monthIndex(new Date(interestedAt)),
+    lost: dealIsLost(deal),
+    segment,
   };
 }
 
-function calendarDaysBetween(startMs, endMs) {
-  const start = startOfDay(new Date(startMs)).getTime();
-  const end = startOfDay(new Date(endMs)).getTime();
-  return Math.round((end - start) / MS_DAY);
+function blankOutreachMonth(start) {
+  return {
+    start,
+    touched: 0,
+    committed: 0,
+    interestedOnly: 0,
+    open: 0,
+    lost: 0,
+    rateCommitted: 0,
+    rateInterested: 0,
+  };
 }
 
-function median(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2) return sorted[mid];
-  return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
-}
-
-/** Days from the earliest completion that happened before the stage move. */
-function daysFromTouch(deal, stageAt) {
-  if (stageAt == null) return null;
-  let earliest = null;
-  for (const task of deal.tasks || []) {
-    const at = taskCompletedAt(task);
-    if (at == null || at > stageAt) continue;
-    if (earliest == null || at < earliest) earliest = at;
+function cohortMonth(rows, index) {
+  const month = blankOutreachMonth(dateFromMonthIndex(index));
+  for (const row of rows) {
+    if (row.touchedMonth !== index) continue;
+    month.touched += 1;
+    month[row.segment] += 1;
   }
-  if (earliest == null) return null;
-  const days = calendarDaysBetween(earliest, stageAt);
-  return days < 0 ? null : days;
+  month.rateCommitted = month.committed;
+  month.rateInterested = month.committed + month.interestedOnly;
+  return month;
 }
 
-function trendBucket(buckets, at) {
-  const index = monthIndex(startOfMonth(new Date(at)));
-  let bucket = buckets.get(index);
-  if (!bucket) {
-    bucket = emptyTrendBucket(dateFromMonthIndex(index));
-    buckets.set(index, bucket);
+function cumulativeMonth(rows, index) {
+  const month = blankOutreachMonth(dateFromMonthIndex(index));
+  for (const row of rows) {
+    const committedBy = row.reachedCommitted && row.committedMonth != null && row.committedMonth <= index;
+    const interestedBy = row.reachedInterested && row.interestedMonth != null && row.interestedMonth <= index;
+    if (committedBy) month.rateCommitted += 1;
+    if (interestedBy) month.rateInterested += 1;
+    if (row.touchedMonth > index) continue;
+    month.touched += 1;
+    if (committedBy) month.committed += 1;
+    else if (interestedBy) month.interestedOnly += 1;
+    else if (row.lost) month.lost += 1;
+    else month.open += 1;
   }
-  return bucket;
+  return month;
 }
 
-function getTouchTrend() {
-  const buckets = new Map();
-  for (const deal of getDashboardDeals()) {
-    const touchedAt = firstTouchAt(deal);
-    if (touchedAt != null) trendBucket(buckets, touchedAt).touched += 1;
-
-    const interestedAt = dealInterestedAt(deal);
-    if (interestedAt != null) {
-      const bucket = trendBucket(buckets, interestedAt);
-      bucket.interested += 1;
-      const days = daysFromTouch(deal, interestedAt);
-      if (days != null) bucket.interestedDays.push(days);
-    }
-
-    const committedAt = dealCommittedEnteredAt(deal);
-    if (committedAt != null) {
-      const bucket = trendBucket(buckets, committedAt);
-      bucket.committed += 1;
-      const days = daysFromTouch(deal, committedAt);
-      if (days != null) bucket.committedDays.push(days);
-    }
-  }
-
-  if (!buckets.size) return [];
-
-  const keys = [...buckets.keys()];
-  const first = Math.min(...keys);
-  const now = monthIndex(startOfMonth(new Date()));
-  const last = Math.max(now, ...keys);
+function buildOutreachMonths(rows) {
+  if (!rows.length) return [];
+  const first = Math.min(...rows.map((row) => row.touchedMonth));
+  const last = Math.max(monthIndex(startOfMonth(new Date())), ...rows.map((row) => row.touchedMonth));
   const months = [];
-  for (let index = first; index <= last; index++) {
-    months.push(buckets.get(index) || emptyTrendBucket(dateFromMonthIndex(index)));
+  for (let index = first; index <= last; index += 1) {
+    months.push(trendBucketMode === "cumulative" ? cumulativeMonth(rows, index) : cohortMonth(rows, index));
   }
   return months;
 }
 
-function visibleTrendSeries() {
-  return TREND_SERIES.filter((series) => {
-    if (!trendSeriesOn[series.key]) return false;
-    if (trendValueMode !== "count" && series.key === "touched") return false;
-    return true;
-  });
+function getOutreachSnapshot() {
+  const population = getDashboardDeals();
+  const rows = population.map(describeOutreachDeal).filter((row) => row.touchedAt != null);
+  return {
+    months: buildOutreachMonths(rows),
+    mode: trendBucketMode,
+    undatedInterested: rows.filter((row) => row.reachedInterested && row.interestedAt == null).length,
+    kpis: {
+      touched: rows.length,
+      interested: rows.filter((row) => row.reachedInterested).length,
+      committed: rows.filter((row) => row.reachedCommitted).length,
+      totalCards: population.length,
+    },
+  };
 }
 
-function trendPointValue(month, key) {
-  if (trendValueMode === "days") {
-    if (key === "touched") return null;
-    return median(month[`${key}Days`] || []);
-  }
-  if (trendValueMode !== "percent" || key === "touched") return month[key];
-  if (!month.touched) return null;
-  return (month[key] / month.touched) * 100;
+function formatWholePct(part, total) {
+  if (!total) return null;
+  return Math.round((part / total) * 100);
 }
 
-function formatTrendPoint(value) {
-  if (value == null) return "—";
-  if (trendValueMode === "days") return `${value}d`;
-  if (trendValueMode !== "percent") return String(value);
-  if (value > 0 && value < 1) return "<1%";
-  return `${Math.round(value)}%`;
+function formatKpiPct(part, total) {
+  const pct = formatWholePct(part, total);
+  return pct == null ? "—" : `${pct}%`;
 }
 
-function trendHasDaySamples(months) {
-  return months.some((month) => month.interestedDays.length || month.committedDays.length);
-}
-
-function trendAxisScale(maxValue) {
-  const peak = Math.max(1, maxValue);
-  if (peak <= 4) {
-    return { max: peak, ticks: Array.from({ length: peak + 1 }, (_, i) => i) };
-  }
-  const raw = peak / 4;
-  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const err = raw / mag;
-  const step = (err <= 1 ? 1 : err <= 2 ? 2 : err <= 5 ? 5 : 10) * mag;
-  const max = Math.ceil(peak / step) * step;
-  const ticks = [];
-  for (let i = 0; i <= max / step; i++) ticks.push(i * step);
-  return { max, ticks };
+function formatRateText(part, total) {
+  const pct = formatWholePct(part, total);
+  if (pct == null) return "—";
+  return `${part}/${total} = ${pct}%`;
 }
 
 function formatTrendMonth(date, { withYear }) {
@@ -4253,210 +4267,307 @@ function formatTrendMonth(date, { withYear }) {
   return `${month} ’${year}`;
 }
 
+function maturingSentence(months) {
+  const count = Math.min(2, months.length);
+  if (!count) return "";
+  const tail = months.slice(-count);
+  const label = tail
+    .map((month, index) => formatTrendMonth(month.start, {
+      withYear: month.start.getMonth() === 0
+        || (index > 0 && month.start.getFullYear() !== tail[0].start.getFullYear()),
+    }))
+    .join("–");
+  const verb = count === 1 ? "cohort has" : "cohorts have";
+  return `${label} ${verb} had little time to convert. `;
+}
+
+function dashStrong(text) {
+  const el = document.createElement("strong");
+  el.textContent = text;
+  return el;
+}
+
+function renderCohortFootnote(months) {
+  const note = dashEl("p", "dash-note");
+  note.append(
+    "Cohort = deals whose first task was completed in that month; colours show how far those same deals have got so far. A deal that reached Committed counts as having reached Interested. Paid counts as Committed. Deals that reached Interested or Committed and were later dismissed or failed stay in their Interested/Committed segment. ",
+    dashStrong("Open"),
+    " = touched, never reached Interested, still in a working column (incl. paused). ",
+    dashStrong("Lost"),
+    ` = touched, never reached Interested, now dismissed or in Failed. ${maturingSentence(months)}Cumulative (toggle) = running totals by calendar month, using the actual move dates.`
+  );
+  return note;
+}
+
+function renderCumulativeFootnote(undatedInterested) {
+  let text = "Cumulative = running totals by calendar month. Touched is counted by first-touch date; Interested and Committed by the first move into that column. Rates = reached to date ÷ touched to date.";
+  if (undatedInterested > 0) {
+    const noun = undatedInterested === 1 ? "deal has" : "deals have";
+    text += ` ${undatedInterested} interested ${noun} no move date, so cumulative Interested leaves them out.`;
+  }
+  return dashEl("p", "dash-note", text);
+}
+
 function renderDashTrendCard() {
+  const snapshot = getOutreachSnapshot();
   const card = dashCard("dash-card-trend");
   const head = dashEl("header", "dash-card-head");
-  const legend = dashEl("div", "dash-legend");
-  legend.setAttribute("role", "group");
-  legend.setAttribute("aria-label", "Stats to show");
-  for (const series of TREND_SERIES) {
-    const button = dashEl("button", "dash-series-toggle");
-    button.type = "button";
-    button.dataset.series = series.key;
-    const selected = trendSeriesOn[series.key];
-    const muted = trendValueMode !== "count" && series.key === "touched";
-    button.classList.toggle("is-active", selected && !muted);
-    button.setAttribute("aria-pressed", selected ? "true" : "false");
-    if (muted) {
-      button.disabled = true;
-      button.title = trendValueMode === "days"
-        ? "Days measures the wait after the first completed task. Switch to Count to plot Touched."
-        : "Percent compares Interested and Committed with Touched. Switch to Count to plot Touched.";
-    }
-    const swatch = dashEl("span", "dash-legend-swatch");
-    swatch.dataset.series = series.key;
-    button.append(swatch, document.createTextNode(series.label));
-    button.addEventListener("click", () => {
-      trendSeriesOn[series.key] = !trendSeriesOn[series.key];
-      render();
-    });
-    legend.append(button);
-  }
-
   const mode = dashEl("div", "dash-trend-mode");
   mode.setAttribute("role", "group");
-  mode.setAttribute("aria-label", "Count, percent, or days");
+  mode.setAttribute("aria-label", "Cohort or cumulative");
   for (const option of [
-    { id: "count", label: "Count" },
-    { id: "percent", label: "%" },
-    { id: "days", label: "Days" },
+    { id: "cohort", label: "Cohort" },
+    { id: "cumulative", label: "Cumulative" },
   ]) {
     const button = dashEl("button", "dash-trend-mode-btn");
     button.type = "button";
-    const on = trendValueMode === option.id;
+    const on = trendBucketMode === option.id;
     button.classList.toggle("is-active", on);
     button.setAttribute("aria-pressed", on ? "true" : "false");
     button.textContent = option.label;
     button.addEventListener("click", () => {
-      trendValueMode = option.id;
+      if (trendBucketMode === option.id) return;
+      trendBucketMode = option.id;
       render();
     });
     mode.append(button);
   }
-  head.append(dashEl("h2", "dash-label", "Touched vs interested vs committed"), mode);
-  card.append(head, legend);
+  head.append(
+    dashEl("h2", "dash-label", "Touched deals → Interested → Committed, by month first touched"),
+    mode
+  );
+  card.append(head, renderOutreachLegend());
 
-  const months = getTouchTrend();
-  if (!months.length) {
-    card.append(
-      dashEl(
-        "p",
-        "dash-note",
-        "Nothing to plot yet. Complete a task to count a deal as touched, or move a deal into Interested or Committed."
-      )
-    );
-    return card;
-  }
-
-  if (!visibleTrendSeries().length) {
-    card.append(dashEl("p", "dash-note", "Select at least one stat to draw the chart."));
-    return card;
-  }
-
-  if (trendValueMode === "days" && !trendHasDaySamples(months)) {
-    card.append(
-      dashEl(
-        "p",
-        "dash-note",
-        "No day counts yet. A deal needs a completed task dated before it was moved into Interested or Committed."
-      )
-    );
+  if (!snapshot.months.length) {
+    card.append(dashEl(
+      "p",
+      "dash-note",
+      "Nothing to plot yet. Complete a task to count a deal as touched."
+    ));
     return card;
   }
 
   const chart = dashEl("div", "dash-trend");
   chart.append(dashEl("div", "dash-trend-canvas"));
   card.append(chart);
-
-  card.append(
-    dashEl(
-      "p",
-      "dash-note",
-      trendValueMode === "percent"
-        ? "Percent is Interested or Committed divided by deals touched that month. Interested uses the date the deal was moved into that column. Committed uses the date it was moved into Committed. Paid stays with Committed."
-        : trendValueMode === "days"
-          ? "Days is the median from the first completed task to the move into that column. A task finished after the move does not count. The month is when the deal was moved. Paid stays with Committed."
-          : "Touched is the date the first task was marked done. Open tasks do not count. Interested and Committed use the date the deal was moved into that column. Paid stays with Committed."
-    )
-  );
+  card.append(snapshot.mode === "cumulative"
+    ? renderCumulativeFootnote(snapshot.undatedInterested)
+    : renderCohortFootnote(snapshot.months));
   return card;
 }
 
-function renderDashTrendChart(canvas, months) {
-  const seriesList = visibleTrendSeries();
-  const hostW = Math.max(canvas.parentElement?.clientWidth || 0, 280);
-  const padL = trendValueMode === "count" ? 34 : 42;
-  const padR = 16;
-  const padT = 26;
-  const padB = 22;
-  const svgH = 168;
+function renderOutreachLegend() {
+  const legend = dashEl("ul", "dash-legend");
+  legend.setAttribute("aria-label", "How to read the chart");
+  const items = [
+    { swatch: "is-square is-open", text: "Open · still active, no outcome yet" },
+    { swatch: "is-square is-lost", text: "Lost · dismissed / failed, never interested" },
+    { swatch: "is-square is-interested", text: "Interested, not committed" },
+    { swatch: "is-square is-committed", text: "Reached Committed" },
+    { swatch: "is-commit-line", text: "Commit rate (committed ÷ touched)", tone: "is-commit" },
+    { swatch: "is-interest-line", text: "Interest rate (reached interested ÷ touched)", tone: "is-interest" },
+  ];
+  for (const item of items) {
+    const li = dashEl("li", `dash-legend-item${item.tone ? ` ${item.tone}` : ""}`);
+    const swatch = dashEl("span", `dash-legend-swatch ${item.swatch}`);
+    li.append(swatch, document.createTextNode(item.text));
+    legend.append(li);
+  }
+  return legend;
+}
+
+function dealsAxis(peak) {
+  const max = Math.max(40, Math.ceil(Math.max(peak, 0) / 10) * 10);
+  const ticks = [];
+  for (let value = 0; value <= max; value += 10) ticks.push(value);
+  return { max, ticks };
+}
+
+function outreachTextBox(x, y, anchor, text, fontSize) {
+  const width = Math.max(12, text.length * fontSize * 0.62);
+  const left = anchor === "start" ? x : anchor === "end" ? x - width : x - width / 2;
+  return { l: left, t: y - fontSize, r: left + width, b: y + 3 };
+}
+
+function outreachBoxesHit(a, b, pad = 3) {
+  return !(a.r + pad < b.l || b.r + pad < a.l || a.b + pad < b.t || b.b + pad < a.t);
+}
+
+function outreachLabelCandidates(point) {
+  const bar = point.bar;
+  const inBar = bar && point.y >= bar.t && point.y <= bar.b;
+  const list = [];
+  if (point.kind === "interest") {
+    list.push({ x: point.x, y: point.y - 13, anchor: "middle" });
+  }
+  if (inBar && bar) {
+    list.push({ x: bar.r + 7, y: point.y + 4, anchor: "start" });
+    list.push({ x: bar.l - 7, y: point.y + 4, anchor: "end" });
+  }
+  list.push({ x: point.x + 12, y: point.y + 4, anchor: "start" });
+  list.push({ x: point.x - 12, y: point.y + 4, anchor: "end" });
+  if (point.kind !== "interest") list.push({ x: point.x, y: point.y - 13, anchor: "middle" });
+  list.push({ x: point.x, y: point.y + 16, anchor: "middle" });
+  return list;
+}
+
+function placeOutreachRateLabel(point, obstacles, bounds) {
+  const fontSize = 12;
+  const candidates = outreachLabelCandidates(point);
+  let best = null;
+  let bestHits = Infinity;
+  for (const candidate of candidates) {
+    const box = outreachTextBox(candidate.x, candidate.y, candidate.anchor, point.text, fontSize);
+    if (box.l < bounds.l || box.r > bounds.r || box.t < bounds.t || box.b > bounds.b) continue;
+    const hits = obstacles.reduce((count, obstacle) => count + (outreachBoxesHit(box, obstacle) ? 1 : 0), 0);
+    if (hits < bestHits) {
+      best = { ...candidate, box };
+      bestHits = hits;
+      if (hits === 0) break;
+    }
+  }
+  if (!best) {
+    const fallback = candidates[0];
+    best = {
+      ...fallback,
+      box: outreachTextBox(fallback.x, fallback.y, fallback.anchor, point.text, fontSize),
+    };
+    bestHits = 1;
+  }
+  let guard = 0;
+  while (bestHits > 0 && guard < 5) {
+    best.y -= 9;
+    best.box = outreachTextBox(best.x, best.y, best.anchor, point.text, fontSize);
+    bestHits = obstacles.reduce((count, obstacle) => count + (outreachBoxesHit(best.box, obstacle) ? 1 : 0), 0);
+    guard += 1;
+  }
+  obstacles.push(best.box);
+  return best;
+}
+
+function renderDashTrendChart(canvas, snapshot) {
+  const months = snapshot.months;
+  const mode = snapshot.mode;
+  const hostW = Math.max(canvas.parentElement?.clientWidth || 0, 320);
+  const padL = 42;
+  const padR = 46;
+  const padT = 34;
+  const padB = 28;
+  const svgH = 320;
   const plotH = svgH - padT - padB;
-  const minSlot = 72;
+  const minSlot = 108;
   const plotW = Math.max(hostW - padL - padR, months.length * minSlot);
   const svgW = padL + plotW + padR;
   const slot = plotW / months.length;
-
-  let peak = 0;
-  for (const month of months) {
-    for (const series of seriesList) {
-      const value = trendPointValue(month, series.key);
-      if (value != null) peak = Math.max(peak, value);
-    }
-  }
-  const scale = trendValueMode === "percent" && peak <= 100
-    ? { max: 100, ticks: [0, 25, 50, 75, 100] }
-    : trendAxisScale(peak);
-  const yFor = (value) => padT + plotH - (value / scale.max) * plotH;
+  const barW = Math.min(58, Math.max(36, slot - 46));
+  const peak = months.reduce((max, month) => Math.max(max, month.touched), 0);
+  const scale = dealsAxis(peak);
+  const yForCount = (value) => padT + plotH - (value / scale.max) * plotH;
+  const yForRate = (pct) => padT + plotH - (pct / 100) * plotH;
   const xFor = (index) => padL + index * slot + slot / 2;
-
-  const crossesYear = months.some((month) => month.start.getFullYear() !== months[0].start.getFullYear());
+  const baseline = padT + plotH;
 
   const svg = createSvgEl("svg", {
     width: String(svgW),
     height: String(svgH),
     viewBox: `0 0 ${svgW} ${svgH}`,
     role: "img",
+    "aria-label": months
+      .map((month) => {
+        const name = formatMonthYear(month.start);
+        if (!month.touched) return `${name}: no touches`;
+        return `${name}: touched ${month.touched}, interested ${month.rateInterested}, committed ${month.rateCommitted}`;
+      })
+      .join(". "),
   });
-  const summary = months
-    .map((month) => {
-      const bits = seriesList.map((series) => {
-        const value = trendPointValue(month, series.key);
-        return `${series.label} ${formatTrendPoint(value)}`;
-      });
-      return `${formatMonthYear(month.start)}: ${bits.join(", ")}`;
-    })
-    .join(". ");
-  const title = createSvgEl("title");
-  title.textContent = summary;
-  svg.append(title);
+
+  const defs = createSvgEl("defs");
+  const pattern = createSvgEl("pattern", {
+    id: "dashOpenHatch",
+    width: "6",
+    height: "6",
+    patternUnits: "userSpaceOnUse",
+    patternTransform: "rotate(45)",
+  });
+  pattern.append(
+    createSvgEl("rect", { width: "6", height: "6", fill: "#f3f0e7" }),
+    createSvgEl("line", { x1: "0", y1: "0", x2: "0", y2: "6", stroke: "#d9d4c5", "stroke-width": "2" })
+  );
+  defs.append(pattern);
+  svg.append(defs);
+
+  const shadeCount = Math.min(2, months.length);
+  const shadeStart = months.length - shadeCount;
+  const bandX = padL + shadeStart * slot;
+  const bandW = shadeCount * slot;
+  svg.append(createSvgEl("rect", {
+    class: "dash-trend-maturing",
+    x: String(bandX),
+    y: String(padT),
+    width: String(bandW),
+    height: String(plotH),
+  }));
+  const maturing = createSvgEl("text", {
+    class: "dash-trend-maturing-label",
+    x: String(bandX + bandW / 2),
+    y: String(padT + 14),
+    "text-anchor": "middle",
+    "letter-spacing": "0.08em",
+  });
+  maturing.textContent = "STILL MATURING";
+  svg.append(maturing);
+
+  const dealsName = createSvgEl("text", {
+    class: "dash-trend-axis-name",
+    x: "2",
+    y: "14",
+  });
+  dealsName.textContent = "deals";
+  const rateName = createSvgEl("text", {
+    class: "dash-trend-axis-name",
+    x: String(svgW - 2),
+    y: "14",
+    "text-anchor": "end",
+  });
+  rateName.textContent = "rate";
+  svg.append(dealsName, rateName);
 
   for (const tick of scale.ticks) {
-    const y = yFor(tick);
-    svg.append(
-      createSvgEl("line", {
-        class: "dash-trend-grid",
-        x1: String(padL),
-        x2: String(svgW - padR),
-        y1: String(y),
-        y2: String(y),
-      })
-    );
+    const y = yForCount(tick);
+    svg.append(createSvgEl("line", {
+      class: "dash-trend-grid",
+      x1: String(padL),
+      x2: String(svgW - padR),
+      y1: String(y),
+      y2: String(y),
+    }));
     const label = createSvgEl("text", {
       class: "dash-trend-tick",
       x: String(padL - 8),
       y: String(y + 3),
       "text-anchor": "end",
     });
-    label.textContent = trendValueMode === "percent" ? `${tick}%` : String(tick);
+    label.textContent = String(tick);
+    svg.append(label);
+  }
+  for (const tick of [0, 20, 40, 60, 80, 100]) {
+    const label = createSvgEl("text", {
+      class: "dash-trend-tick",
+      x: String(svgW - padR + 8),
+      y: String(yForRate(tick) + 3),
+      "text-anchor": "start",
+    });
+    label.textContent = `${tick}%`;
     svg.append(label);
   }
 
-  const hideTip = () => {
-    tip.hidden = true;
-    svg.querySelectorAll(".dash-trend-hit.is-active").forEach((el) => el.classList.remove("is-active"));
-  };
-
-  const showTip = (month, index, hit) => {
-    svg.querySelectorAll(".dash-trend-hit.is-active").forEach((el) => el.classList.remove("is-active"));
-    hit.classList.add("is-active");
-    tip.replaceChildren();
-    tip.append(dashEl("div", "dash-trend-tip-title", formatMonthYear(month.start)));
-    const rows = trendValueMode === "count" ? seriesList : TREND_SERIES;
-    for (const series of rows) {
-      if (trendValueMode !== "count" && series.key === "touched") continue;
-      if (!trendSeriesOn[series.key]) continue;
-      const row = dashEl("div", "dash-trend-tip-row");
-      const swatch = dashEl("span", "dash-legend-swatch");
-      swatch.dataset.series = series.key;
-      let text = `${series.label} ${month[series.key]}`;
-      if (trendValueMode === "percent") {
-        text += ` (${formatTrendPoint(trendPointValue(month, series.key))})`;
-      } else if (trendValueMode === "days") {
-        const samples = month[`${series.key}Days`] || [];
-        const noun = samples.length === 1 ? "deal" : "deals";
-        text = samples.length
-          ? `${series.label} ${formatTrendPoint(median(samples))} · ${samples.length} ${noun}`
-          : `${series.label} —`;
-      }
-      row.append(swatch, document.createTextNode(text));
-      tip.append(row);
-    }
-    tip.hidden = false;
-    const tipW = tip.offsetWidth;
-    const x = Math.max(tipW / 2 + 4, Math.min(xFor(index), svgW - tipW / 2 - 4));
-    tip.style.left = `${x}px`;
-    tip.style.top = `${padT}px`;
-  };
+  const obstacles = [{
+    l: bandX + bandW / 2 - 62,
+    t: padT + 1,
+    r: bandX + bandW / 2 + 62,
+    b: padT + 18,
+  }];
+  const ratePoints = [];
 
   months.forEach((month, index) => {
     const slotX = padL + index * slot;
@@ -4467,11 +4578,7 @@ function renderDashTrendChart(canvas, months) {
       width: String(slot),
       height: String(svgH - padB),
     });
-    hit.addEventListener("pointerenter", (e) => {
-      if (e.pointerType === "touch") return;
-      showTip(month, index, hit);
-    });
-    hit.addEventListener("pointerup", () => showTip(month, index, hit));
+    hit.dataset.index = String(index);
     svg.append(hit);
 
     const label = createSvgEl("text", {
@@ -4480,62 +4587,325 @@ function renderDashTrendChart(canvas, months) {
       y: String(svgH - 8),
       "text-anchor": "middle",
     });
-    const showYear = crossesYear && (index === 0 || month.start.getMonth() === 0);
-    label.textContent = formatTrendMonth(month.start, { withYear: showYear });
+    label.textContent = formatTrendMonth(month.start, {
+      withYear: index === 0 || month.start.getMonth() === 0,
+    });
     svg.append(label);
   });
 
-  const barGap = 3;
-  const barW = Math.max(
-    6,
-    Math.min(16, (slot - 18 - barGap * Math.max(0, seriesList.length - 1)) / seriesList.length)
-  );
-  const groupW = barW * seriesList.length + barGap * Math.max(0, seriesList.length - 1);
+  const segmentFill = {
+    committed: "#5f9e6f",
+    interestedOnly: "#5a7a95",
+    open: "url(#dashOpenHatch)",
+    lost: "#a08a86",
+  };
 
   months.forEach((month, index) => {
-    const slotX = padL + index * slot;
-    const groupX = slotX + (slot - groupW) / 2;
-    seriesList.forEach((series, seriesIndex) => {
-      const value = trendPointValue(month, series.key);
-      if (value == null) return;
-      if (value === 0 && trendValueMode === "count") return;
-      const h = value === 0 ? 3 : Math.max(3, (value / scale.max) * plotH);
-      const x = groupX + seriesIndex * (barW + barGap);
-      const y = padT + plotH - h;
-      svg.append(
-        createSvgEl("rect", {
-          class: "dash-trend-bar",
-          "data-series": series.key,
-          x: String(x),
-          y: String(y),
-          width: String(barW),
-          height: String(h),
-          rx: "2",
-        })
-      );
-      const valueLabel = createSvgEl("text", {
-        class: "dash-trend-point-label",
-        "data-series": series.key,
-        x: String(x + barW / 2),
-        y: String(y - 6),
+    const center = xFor(index);
+    if (!month.touched) {
+      const empty = createSvgEl("text", {
+        class: "dash-trend-empty-month",
+        x: String(center),
+        y: String(baseline - 10),
         "text-anchor": "middle",
       });
-      valueLabel.textContent = formatTrendPoint(value);
-      svg.append(valueLabel);
+      empty.textContent = "no touches";
+      svg.append(empty);
+      obstacles.push(outreachTextBox(center, baseline - 10, "middle", "no touches", 11));
+      return;
+    }
+
+    const keys = ["committed", "interestedOnly", "open", "lost"];
+    const parts = keys
+      .map((key) => ({ key, count: month[key] }))
+      .filter((part) => part.count > 0);
+    const gap = 2;
+    const full = (month.touched / scale.max) * plotH;
+    const usable = Math.max(full - gap * Math.max(0, parts.length - 1), parts.length);
+    const barLeft = center - barW / 2;
+    let cursor = baseline;
+    parts.forEach((part, partIndex) => {
+      part.h = (part.count / month.touched) * usable;
+      cursor -= part.h;
+      part.y = cursor;
+      if (partIndex < parts.length - 1) cursor -= gap;
     });
+    const barTop = parts.length
+      ? parts.reduce((top, part) => Math.min(top, part.y), baseline)
+      : baseline;
+
+    const barBox = { l: barLeft - 2, t: barTop - 2, r: barLeft + barW + 2, b: baseline + 2 };
+    obstacles.push(barBox);
+
+    for (const part of parts) {
+      const attrs = {
+        class: "dash-trend-bar",
+        x: String(barLeft),
+        y: String(part.y),
+        width: String(barW),
+        height: String(Math.max(part.h, 1)),
+        rx: String(Math.min(3, part.h / 2)),
+        fill: segmentFill[part.key],
+      };
+      if (part.key === "lost") {
+        attrs.stroke = "#8f7d79";
+        attrs["stroke-width"] = "1";
+      }
+      svg.append(createSvgEl("rect", attrs));
+
+      const showInside = part.h >= 12 && !(part.key === "lost" && part.count === 1);
+      if (showInside) {
+        const inside = createSvgEl("text", {
+          class: part.key === "open" ? "dash-trend-seg-label is-open" : "dash-trend-seg-label",
+          x: String(center),
+          y: String(part.y + part.h / 2 + 4),
+          "text-anchor": "middle",
+        });
+        inside.textContent = String(part.count);
+        svg.append(inside);
+      }
+      if (part.key === "lost" && part.count === 1) {
+        const calloutX = barLeft - 6;
+        const calloutY = part.y + part.h / 2 + 4;
+        const callout = createSvgEl("text", {
+          class: "dash-trend-lost-callout",
+          x: String(calloutX),
+          y: String(calloutY),
+          "text-anchor": "end",
+        });
+        callout.textContent = "1 lost";
+        svg.append(callout);
+        obstacles.push(outreachTextBox(calloutX, calloutY, "end", "1 lost", 11));
+      }
+    }
+
+    const totalY = barTop - 6;
+    const total = createSvgEl("text", {
+      class: "dash-trend-total",
+      x: String(center),
+      y: String(totalY),
+      "text-anchor": "middle",
+    });
+    total.textContent = String(month.touched);
+    svg.append(total);
+    obstacles.push(outreachTextBox(center, totalY, "middle", String(month.touched), 13));
+
+    const commitPct = formatWholePct(month.rateCommitted, month.touched);
+    const interestPct = formatWholePct(month.rateInterested, month.touched);
+    if (commitPct != null) {
+      ratePoints.push({
+        kind: "commit",
+        x: center,
+        y: yForRate(commitPct),
+        text: `${commitPct}%`,
+        bar: barBox,
+      });
+    }
+    if (interestPct != null) {
+      ratePoints.push({
+        kind: "interest",
+        x: center,
+        y: yForRate(interestPct),
+        text: `${interestPct}%`,
+        bar: barBox,
+      });
+    }
   });
+
+  const lineFor = (kind) => {
+    const pts = [];
+    months.forEach((month, index) => {
+      if (!month.touched) return;
+      const pct = kind === "commit"
+        ? formatWholePct(month.rateCommitted, month.touched)
+        : formatWholePct(month.rateInterested, month.touched);
+      if (pct == null) return;
+      pts.push({ x: xFor(index), y: yForRate(pct) });
+    });
+    return pts;
+  };
+  const interestPts = lineFor("interest");
+  const commitPts = lineFor("commit");
+  const pathOf = (pts) => pts.map((pt, index) => `${index ? "L" : "M"}${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(" ");
+  if (interestPts.length > 1) {
+    svg.append(createSvgEl("path", {
+      class: "dash-trend-line is-interest",
+      d: pathOf(interestPts),
+      fill: "none",
+    }));
+  }
+  if (commitPts.length > 1) {
+    svg.append(createSvgEl("path", {
+      class: "dash-trend-line is-commit",
+      d: pathOf(commitPts),
+      fill: "none",
+    }));
+  }
+  for (const pt of interestPts) {
+    svg.append(createSvgEl("circle", {
+      class: "dash-trend-dot is-interest",
+      cx: String(pt.x),
+      cy: String(pt.y),
+      r: "4.5",
+    }));
+  }
+  for (const pt of commitPts) {
+    svg.append(createSvgEl("circle", {
+      class: "dash-trend-dot is-commit",
+      cx: String(pt.x),
+      cy: String(pt.y),
+      r: "6",
+    }));
+  }
+
+  const bounds = { l: 2, t: 16, r: svgW - 2, b: baseline - 2 };
+  ratePoints.sort((a, b) => a.y - b.y || (a.kind === "interest" ? -1 : 1));
+  for (const point of ratePoints) {
+    const placed = placeOutreachRateLabel(point, obstacles, bounds);
+    const label = createSvgEl("text", {
+      class: `dash-trend-rate-label is-${point.kind}`,
+      x: String(placed.x),
+      y: String(placed.y),
+      "text-anchor": placed.anchor,
+    });
+    label.textContent = point.text;
+    svg.append(label);
+  }
 
   canvas.style.width = `${svgW}px`;
   canvas.append(svg);
 
+  const card = canvas.closest(".dash-card-trend");
+  card?.querySelectorAll(":scope > .dash-trend-tip").forEach((el) => el.remove());
   const tip = dashEl("div", "dash-trend-tip");
   tip.hidden = true;
-  canvas.append(tip);
+  (card || canvas).append(tip);
 
-  svg.addEventListener("pointerleave", (e) => {
-    if (e.pointerType === "touch") return;
+  const hideTip = () => {
+    tip.hidden = true;
+    svg.querySelectorAll(".dash-trend-hit.is-active").forEach((el) => el.classList.remove("is-active"));
+  };
+
+  const showTip = (month, index, hit) => {
+    svg.querySelectorAll(".dash-trend-hit.is-active").forEach((el) => el.classList.remove("is-active"));
+    hit.classList.add("is-active");
+    tip.replaceChildren();
+    const cohort = mode !== "cumulative";
+    const titleText = `${formatMonthYear(month.start)} · ${cohort ? "touched cohort" : "cumulative to date"}`;
+    tip.append(dashEl("div", "dash-trend-tip-title", titleText));
+    const committed = cohort ? month.committed : month.rateCommitted;
+    const interestedOnly = cohort
+      ? month.interestedOnly
+      : Math.max(0, month.rateInterested - month.rateCommitted);
+    const rows = [
+      ["", `Touched ${month.touched}`],
+      ["is-committed", `Reached Committed ${committed}`],
+      ["is-interested", `Interested, not committed ${interestedOnly}`],
+      ["is-open", `Open ${month.open}`],
+      ["is-lost", `Lost ${month.lost}`],
+    ];
+    for (const [swatch, text] of rows) {
+      const row = dashEl("div", "dash-trend-tip-row");
+      row.append(dashEl("span", `dash-trend-tip-dot ${swatch}`), document.createTextNode(text));
+      tip.append(row);
+    }
+    tip.append(dashEl("div", "dash-trend-tip-rule"));
+    const commitLine = dashEl("div", "dash-trend-tip-rate is-commit", `Commit rate ${formatRateText(month.rateCommitted, month.touched)}`);
+    const interestLine = dashEl(
+      "div",
+      "dash-trend-tip-rate is-interest",
+      month.touched
+        ? `Interest rate ${formatRateText(month.rateInterested, month.touched)} (incl. committed)`
+        : "Interest rate —"
+    );
+    const flowLine = dashEl(
+      "div",
+      "dash-trend-tip-rate is-flow",
+      `Interested → Committed ${formatRateText(month.rateCommitted, month.rateInterested)}`
+    );
+    tip.append(commitLine, interestLine, flowLine);
+    tip.hidden = false;
+    const tipW = tip.offsetWidth;
+    const tipH = tip.offsetHeight;
+    const cardRect = (card || canvas).getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    const gap = 10;
+    let left = canvasRect.left + xFor(index) - tipW / 2;
+    const minLeft = cardRect.left + 8;
+    const maxLeft = Math.max(minLeft, cardRect.right - tipW - 8);
+    left = Math.min(Math.max(left, minLeft), maxLeft);
+    // Keep the card above the plot so bar totals and rate labels stay visible,
+    // and inside the chart column so it does not cover the tiles on the right.
+    let top = canvasRect.top - tipH - gap;
+    const below = canvasRect.bottom + gap;
+    if (top < 8 && below + tipH <= window.innerHeight - 8) top = below;
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  };
+
+  svg.querySelectorAll(".dash-trend-hit").forEach((hit) => {
+    const index = Number(hit.dataset.index);
+    const month = months[index];
+    hit.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "touch") return;
+      showTip(month, index, hit);
+    });
+    hit.addEventListener("pointerup", () => showTip(month, index, hit));
+  });
+  svg.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "touch") return;
     hideTip();
   });
+  canvas.closest(".dash-trend")?.addEventListener("scroll", hideTip, { passive: true });
+  canvas.closest(".dashboard-body")?.addEventListener("scroll", hideTip, { passive: true });
+}
+
+function renderDashKpiColumn() {
+  const { kpis } = getOutreachSnapshot();
+  const column = dashEl("div", "dashboard-kpis");
+  const touchedWord = kpis.touched === 1 ? "deal" : "deals";
+  const interestedWord = kpis.interested === 1 ? "deal" : "deals";
+  const share = kpis.totalCards ? `${Math.round((kpis.touched / kpis.totalCards) * 100)}%` : "0%";
+  column.append(
+    renderDashKpiTile({
+      modifier: "dash-kpi-headline",
+      label: "Commit rate · headline",
+      value: formatKpiPct(kpis.committed, kpis.touched),
+      sub: kpis.touched
+        ? `${kpis.committed} of ${kpis.touched} touched ${touchedWord} reached Committed`
+        : "No touched deals yet",
+    }),
+    renderDashKpiTile({
+      label: "Interest rate",
+      value: formatKpiPct(kpis.interested, kpis.touched),
+      sub: kpis.touched
+        ? `${kpis.interested} of ${kpis.touched} touched reached Interested (incl. committed)`
+        : "No touched deals yet",
+    }),
+    renderDashKpiTile({
+      label: "Interested → Committed",
+      value: formatKpiPct(kpis.committed, kpis.interested),
+      sub: kpis.interested
+        ? `${kpis.committed} of ${kpis.interested} interested ${interestedWord} went on to commit`
+        : "No touched deal has reached Interested",
+    }),
+    renderDashKpiTile({
+      label: "Touched, all time",
+      value: String(kpis.touched),
+      sub: `of ${kpis.totalCards} deal ${kpis.totalCards === 1 ? "card" : "cards"} (${share})`,
+    })
+  );
+  return column;
+}
+
+function renderDashKpiTile({ modifier, label, value, sub }) {
+  const card = dashCard(modifier ? `dash-kpi ${modifier}` : "dash-kpi");
+  card.append(
+    dashEl("h2", "dash-label", label),
+    dashEl("p", "dash-kpi-value", value),
+    dashEl("p", "dash-note", sub)
+  );
+  return card;
 }
 
 /* ------------------------------ Drag & drop -------------------- */
