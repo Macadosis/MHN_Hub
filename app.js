@@ -2695,7 +2695,2038 @@ function render() {
   } else if (activeTab === "tasks") {
     renderFilters(tasksFiltersEl, tasksClearFiltersBtn);
     renderTasksView();
+  } else if (activeTab === "brand") {
+    renderBrand();
   }
+}
+
+// Real weekly impressions for Mindaugas, from Zernio's daily aggregate.
+// Held here so the live series can replace the example below. LinkedIn does
+// not list personal posts, so this is the combined series for that account.
+const BRAND_ZERNIO_WEEKLY = {
+  name: "Mindaugas Katelynas",
+  start: "2024-04-22",
+  totals: {
+    impressions: 1558,
+    reach: 620,
+    reactions: 14,
+    comments: 3,
+    shares: 0,
+    sends: 2,
+    engagementRate: 1.22,
+  },
+  weeklyImpressions: [0,7,0,0,2,4,0,0,0,0,0,1,0,0,2,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,381,18,7,14,8,1,4,3,0,0,0,1,0,0,5,7,1,0,0,2,0,3,5,0,6,0,0,5,9,5,6,0,5,3,125,12,29,13,12,5,5,12,4,2,4,35,0,13,5,25,10,12,5,17,695],
+};
+
+// Seeded 30-day example. Shapes are scaled to the account totals so the
+// cards, the split bar, and the lines describe the same numbers.
+// The unfiltered headline keeps two figures from the wireframe (+27% and
+// +129 followers) that do not add up from the rows; filters derive from the rows.
+const BRAND_DAYS = 30;
+const BRAND_RANGE_START = new Date(2026, 9, 16);
+const BRAND_PLOT = { w: 880, h: 292, l: 52, r: 40, t: 16, b: 32 };
+const BRAND_SVG = "http://www.w3.org/2000/svg";
+
+const BRAND_EXAMPLE = {
+  previousImpressions: 15187,
+  headline: {
+    impressionDelta: "+27%",
+    newFollowers: "+129",
+    followerDelta: "+42%",
+    engagement: "2.5%",
+    engagementDelta: "+0.1 pp",
+  },
+  accounts: [
+    {
+      id: "labs",
+      name: "MHN Labs",
+      role: "Company page · @mhnlabs",
+      color: "#8d887e",
+      posts: { linkedin: 2, x: 1 },
+      shape: [30,28,32,36,42,40,38,34,40,46,44,38,36,42,54,50,46,42,38,44,50,46,42,38,36,34,32,30,36,40],
+      networks: {
+        linkedin: { followers: 302, followerDelta: 19, impressions: 2183, impressionDelta: 19, engagement: 2.2, engagementDelta: -0.2, visits: 115, visitDelta: 21 },
+        x: { followers: 117, followerDelta: 0, impressions: 366, impressionDelta: 59, engagement: 2.7, engagementDelta: -0.1, visits: 14, visitDelta: -27 },
+      },
+    },
+    {
+      id: "marius",
+      name: "Marius Vaičiulis",
+      role: "Chairman & CTO",
+      color: "#c4543a",
+      posts: { linkedin: 5, x: 4 },
+      shape: [120,100,90,80,70,65,80,110,160,230,300,200,140,110,100,110,140,170,200,240,300,380,480,560,420,260,180,140,110,90],
+      networks: {
+        linkedin: { followers: 1294, followerDelta: 51, impressions: 6486, impressionDelta: 27, engagement: 2.6, engagementDelta: 0.4, visits: 227, visitDelta: 14 },
+        x: { followers: 386, followerDelta: 21, impressions: 2532, impressionDelta: 12, engagement: 2.8, engagementDelta: 0.1, visits: 40, visitDelta: 18 },
+      },
+    },
+    {
+      id: "mindaugas",
+      name: "Mindaugas Katelynas",
+      role: "CEO",
+      color: "#141413",
+      posts: { linkedin: 5, x: 2 },
+      shape: [50,60,90,140,220,340,300,180,130,100,80,70,65,60,70,80,90,75,65,60,70,90,110,100,85,70,60,55,50,48],
+      networks: {
+        linkedin: { followers: 657, followerDelta: 37, impressions: 6041, impressionDelta: -24, engagement: 2.5, engagementDelta: 0, visits: 210, visitDelta: 1 },
+        x: { followers: 238, followerDelta: 11, impressions: 766, impressionDelta: -8, engagement: 2.2, engagementDelta: 0, visits: 20, visitDelta: 18 },
+      },
+    },
+  ],
+  signals: {
+    searches: {
+      name: "Branded searches “MHN Labs”",
+      sourceMark: "google",
+      fine: "Google search impressions of name queries",
+      value: 259,
+      previous: 140,
+      shape: [12,13,12,11,12,11,10,11,10,9,8,9,8,7,8,9,8,7,7,8,9,10,9,8,10,12,14,16,15,13],
+      color: "#c4543a",
+    },
+    visits: {
+      name: "Direct website visits",
+      source: "mhnlabs.com",
+      fine: "Homepage + contact, excl. office IPs",
+      value: 1249,
+      previous: 1174,
+      shape: [32,70,48,36,58,74,62,40,30,52,78,60,34,28,46,64,80,50,36,48,66,84,58,40,32,50,68,44,30,36],
+      color: "#141413",
+    },
+    leads: {
+      name: "Inbound leads",
+      source: "Deals",
+      fine: "New deals with source = inbound",
+      value: 7,
+      previous: 4,
+      days: [0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,1,0,0,1,0,0,1,0,1,0,1,0,0,0,0],
+      color: "#141413",
+    },
+  },
+  posts: [
+    {
+      id: "mk-li",
+      accountId: "mindaugas",
+      network: "linkedin",
+      day: 5,
+      time: "08:30",
+      n: 1,
+      sketch: true,
+      text: "First line of the post text goes here, truncated after one line…",
+      stats: { Impressions: "1,011", Reach: "505", Reactions: "20", Comments: "4", Shares: "2", Saves: "3", Engagement: "2.8%", "Followers gained": "+5" },
+    },
+    {
+      id: "mv-li",
+      accountId: "marius",
+      network: "linkedin",
+      day: 10,
+      time: "09:15",
+      n: 2,
+      text: "Example post on the first Marius spike.",
+    },
+    {
+      id: "mk-x",
+      accountId: "mindaugas",
+      network: "x",
+      day: 20,
+      time: "18:05",
+      n: 3,
+      text: "Example post on X.",
+    },
+    {
+      id: "mv-x",
+      accountId: "marius",
+      network: "x",
+      day: 24,
+      time: "11:30",
+      n: 4,
+      sketch: true,
+      text: "First line of the X post text goes here, truncated…",
+      stats: { Impressions: "828", Likes: "16", Replies: "3", Reposts: "3", Quotes: "1", Bookmarks: "2", "Profile visits": "11", "Link clicks": "9", Engagement: "2.9%", "Followers gained": "+2" },
+    },
+    {
+      id: "mv-li-2",
+      accountId: "marius",
+      network: "linkedin",
+      day: 27,
+      time: "13:40",
+      n: 5,
+      text: "Example post after the podcast.",
+    },
+  ],
+  events: [
+    { id: "conf", day: 9, type: "conference", mark: "C", name: "Conference talk — Event name", who: "Marius", linkedin: 60, x: 17, search: 68, leads: "3" },
+    { id: "pod", day: 21, type: "podcast", mark: "P", name: "Podcast episode — Show name", who: "Both", linkedin: 162, x: 124, search: 62, leads: "3", leadsNote: "3 days so far", blurb: "Next 7 days: impressions +154%, followers +40, opens 3" },
+  ],
+};
+
+const brandUi = {
+  period: "30d",
+  rangeStart: brandIsoDate(brandDay(0)),
+  rangeEnd: brandIsoDate(brandDay(BRAND_DAYS - 1)),
+  network: "all",
+  account: "all",
+  eventType: "all",
+};
+
+let brandPageBuilt = false;
+let brandTipTimer = 0;
+let brandRangeHideTimer = 0;
+
+const BRAND_LINKEDIN_PATH = "M20.45 20.45h-3.55v-5.57c0-1.33-.03-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.12 2.06 2.06 0 0 1 0 4.12zM7.12 20.45H3.56V9h3.56v11.45zM22.23 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.46c.98 0 1.77-.77 1.77-1.73V1.73C24 .77 23.21 0 22.23 0z";
+const BRAND_X_PATH = "M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.66l-5.09-6.72-5.83 6.72H1.94l7.73-8.91L1.25 2.25h6.83l4.71 6.23 5.45-6.23zm-1.16 17.52h1.83L7.08 4.13H5.12l11.96 15.64z";
+
+function brandScaleShape(shape, total) {
+  const sum = shape.reduce((totalWeight, weight) => totalWeight + weight, 0);
+  const values = shape.map((weight) => Math.floor((weight / sum) * total));
+  let drift = total - values.reduce((totalValue, value) => totalValue + value, 0);
+  const order = values.map((_, index) => index).sort((a, b) => shape[b] - shape[a]);
+  let step = 0;
+  while (drift > 0) {
+    values[order[step % order.length]] += 1;
+    drift -= 1;
+    step += 1;
+  }
+  return values;
+}
+
+function brandDailyImpressions() {
+  const daily = {};
+  for (const account of BRAND_EXAMPLE.accounts) {
+    daily[account.id] = {
+      linkedin: brandScaleShape(account.shape, account.networks.linkedin.impressions),
+      x: brandScaleShape(account.shape, account.networks.x.impressions),
+    };
+  }
+  return daily;
+}
+
+const BRAND_DAILY = brandDailyImpressions();
+const BRAND_SEARCHES = brandScaleShape(BRAND_EXAMPLE.signals.searches.shape, BRAND_EXAMPLE.signals.searches.value);
+const BRAND_VISITS = brandScaleShape(BRAND_EXAMPLE.signals.visits.shape, BRAND_EXAMPLE.signals.visits.value);
+
+function brandDay(index) {
+  const date = new Date(BRAND_RANGE_START);
+  date.setDate(date.getDate() + index);
+  return date;
+}
+
+function brandIsoDate(date) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function brandParseIso(value) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function brandRangeLabel(startIso, endIso) {
+  const start = brandParseIso(startIso);
+  const end = brandParseIso(endIso);
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const startText = start.toLocaleDateString("en-GB", sameYear
+    ? { day: "numeric", month: "short" }
+    : { day: "numeric", month: "short", year: "numeric" });
+  const endText = end.toLocaleDateString("en-GB", sameYear
+    ? { day: "numeric", month: "short" }
+    : { day: "numeric", month: "short", year: "numeric" });
+  return `${startText} – ${endText}`;
+}
+
+function brandShiftRange(endIso, days) {
+  const end = brandParseIso(endIso);
+  const start = new Date(end);
+  start.setDate(end.getDate() - (days - 1));
+  return { start: brandIsoDate(start), end: endIso };
+}
+
+function brandYearRange(endIso) {
+  const start = brandParseIso(endIso);
+  start.setFullYear(start.getFullYear() - 1);
+  start.setDate(start.getDate() + 1);
+  return { start: brandIsoDate(start), end: endIso };
+}
+
+function brandPeriodForRange(start, end) {
+  const seedEnd = brandIsoDate(brandDay(BRAND_DAYS - 1));
+  if (end !== seedEnd) return "custom";
+  if (start === brandIsoDate(brandDay(0))) return "30d";
+  if (start === brandShiftRange(seedEnd, 90).start) return "90d";
+  if (start === brandYearRange(seedEnd).start) return "12m";
+  return "custom";
+}
+
+function brandApplyPeriod(id) {
+  const end = brandIsoDate(brandDay(BRAND_DAYS - 1));
+  if (id === "30d") {
+    brandUi.rangeStart = brandIsoDate(brandDay(0));
+    brandUi.rangeEnd = end;
+  } else if (id === "90d") {
+    const range = brandShiftRange(end, 90);
+    brandUi.rangeStart = range.start;
+    brandUi.rangeEnd = range.end;
+  } else if (id === "12m") {
+    const range = brandYearRange(end);
+    brandUi.rangeStart = range.start;
+    brandUi.rangeEnd = range.end;
+  }
+  brandUi.period = id;
+}
+
+function brandCommitRange() {
+  const startInput = document.getElementById("brandRangeStart");
+  const endInput = document.getElementById("brandRangeEnd");
+  let start = startInput.value;
+  let end = endInput.value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return;
+  if (start > end) {
+    [start, end] = [end, start];
+    startInput.value = start;
+    endInput.value = end;
+  }
+  brandUi.rangeStart = start;
+  brandUi.rangeEnd = end;
+  brandUi.period = brandPeriodForRange(start, end);
+  brandPaint();
+}
+
+function brandOnRangePicked(event) {
+  const input = event.currentTarget;
+  brandCommitRange();
+  const next = input.id === "brandRangeStart"
+    ? document.getElementById("brandRangeEnd")
+    : document.querySelector(".brand-range");
+  setTimeout(() => {
+    if (next) next.focus();
+  }, 0);
+}
+
+function brandToggleRangeMenu() {
+  const menu = document.querySelector("[data-brand-menu='brandRange']");
+  const button = menu.querySelector(".brand-range");
+  const willOpen = !menu.classList.contains("is-open");
+  brandCloseMenus();
+  if (!willOpen) return;
+  menu.classList.add("is-open");
+  button.setAttribute("aria-expanded", "true");
+  document.getElementById("brandRangeStart").focus();
+}
+
+function brandDayLabel(index, withYear = false) {
+  return brandDay(index).toLocaleDateString("en-GB", withYear
+    ? { day: "numeric", month: "short", year: "numeric" }
+    : { day: "numeric", month: "short" });
+}
+
+function brandNum(value) {
+  return Math.round(value).toLocaleString("en-GB");
+}
+
+function brandSigned(value, suffix = "") {
+  const body = `${brandNum(Math.abs(value))}${suffix}`;
+  if (value > 0) return `+${body}`;
+  if (value < 0) return `−${body}`;
+  return `+0${suffix}`;
+}
+
+function brandDeltaClass(value) {
+  if (value > 0) return "is-up";
+  if (value < 0) return "is-down";
+  return "is-flat";
+}
+
+function brandVisibleAccounts() {
+  if (brandUi.account === "all") return BRAND_EXAMPLE.accounts;
+  return BRAND_EXAMPLE.accounts.filter((account) => account.id === brandUi.account);
+}
+
+function brandVisibleNetworks() {
+  if (brandUi.network === "all") return ["linkedin", "x"];
+  return [brandUi.network];
+}
+
+function brandIsFullExample() {
+  return brandUi.account === "all" && brandUi.network === "all";
+}
+
+function brandPostVisible(post) {
+  if (brandUi.network !== "all" && post.network !== brandUi.network) return false;
+  if (brandUi.account !== "all" && post.accountId !== brandUi.account) return false;
+  return true;
+}
+
+function brandEventVisible(event) {
+  return brandUi.eventType === "all" || event.type === brandUi.eventType;
+}
+
+function brandEl(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function brandMark(kind) {
+  const names = { linkedin: "LinkedIn", x: "X", google: "Google" };
+  const mark = brandEl("span", `brand-mark brand-mark-${kind}`);
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", names[kind] || kind);
+  const svg = brandSvg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  if (kind === "linkedin") {
+    svg.append(brandSvg("path", { fill: "#0A66C2", d: BRAND_LINKEDIN_PATH }));
+  } else if (kind === "x") {
+    svg.append(brandSvg("path", { fill: "currentColor", d: BRAND_X_PATH }));
+  } else if (kind === "google") {
+    const parts = [
+      ["#4285F4", "M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"],
+      ["#34A853", "M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"],
+      ["#FBBC05", "M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"],
+      ["#EA4335", "M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"],
+    ];
+    for (const [fill, d] of parts) svg.append(brandSvg("path", { fill, d }));
+  }
+  mark.append(svg);
+  return mark;
+}
+
+function brandMarked(kind, text) {
+  const span = brandEl("span", "brand-with-mark");
+  span.append(brandMark(kind));
+  if (text) span.append(document.createTextNode(text));
+  return span;
+}
+
+function brandSvg(name, attrs) {
+  const node = document.createElementNS(BRAND_SVG, name);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value != null) node.setAttribute(key, String(value));
+  }
+  return node;
+}
+
+function brandDayStamp(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function brandChartCount() {
+  const start = brandDayStamp(brandParseIso(brandUi.rangeStart));
+  const end = brandDayStamp(brandParseIso(brandUi.rangeEnd));
+  return Math.max(1, Math.round((end - start) / 86400000) + 1);
+}
+
+function brandChartDate(offset) {
+  const date = brandParseIso(brandUi.rangeStart);
+  date.setDate(date.getDate() + offset);
+  return date;
+}
+
+function brandChartOffset(date) {
+  const diff = Math.round((brandDayStamp(date) - brandDayStamp(brandParseIso(brandUi.rangeStart))) / 86400000);
+  if (diff < 0 || diff >= brandChartCount()) return null;
+  return diff;
+}
+
+function brandSeedIndex(date) {
+  const diff = Math.round((brandDayStamp(date) - brandDayStamp(brandDay(0))) / 86400000);
+  if (diff < 0 || diff >= BRAND_DAYS) return null;
+  return diff;
+}
+
+function brandRangeHasExample() {
+  for (let offset = 0; offset < brandChartCount(); offset += 1) {
+    if (brandSeedIndex(brandChartDate(offset)) != null) return true;
+  }
+  return false;
+}
+
+function brandAxisOffsets(count) {
+  if (count <= 1) return [0];
+  if (count <= 31) {
+    const offsets = [];
+    for (let index = 0; index < count; index += 5) offsets.push(index);
+    return offsets;
+  }
+  const crossesYear = brandChartDate(0).getFullYear() !== brandChartDate(count - 1).getFullYear();
+  const target = crossesYear ? 5 : 6;
+  const offsets = [];
+  for (let step = 0; step < target; step += 1) {
+    offsets.push(Math.round((step * (count - 1)) / (target - 1)));
+  }
+  return [...new Set(offsets)];
+}
+
+function brandChartLabel(date) {
+  const count = brandChartCount();
+  const withYear = brandChartDate(0).getFullYear() !== brandChartDate(count - 1).getFullYear();
+  return date.toLocaleDateString("en-GB", withYear
+    ? { day: "numeric", month: "short", year: "numeric" }
+    : { day: "numeric", month: "short" });
+}
+
+function brandX(offset) {
+  const inner = BRAND_PLOT.w - BRAND_PLOT.l - BRAND_PLOT.r;
+  const span = Math.max(1, brandChartCount() - 1);
+  return BRAND_PLOT.l + (offset / span) * inner;
+}
+
+function brandY(value, max) {
+  const inner = BRAND_PLOT.h - BRAND_PLOT.t - BRAND_PLOT.b;
+  return BRAND_PLOT.t + (1 - value / max) * inner;
+}
+
+function brandAxisMax(peak) {
+  const caps = [20, 50, 100, 150, 250, 400, 600, 800, 1000, 1250, 1500, 2000, 2500];
+  return caps.find((cap) => cap >= peak * 1.12) || Math.ceil(peak / 250) * 250;
+}
+
+function brandSmoothPath(points) {
+  if (!points.length) return "";
+  const fmt = (n) => n.toFixed(1);
+  let d = `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const from = points[i];
+    const to = points[i + 1];
+    const mid = (from.x + to.x) / 2;
+    d += ` C ${fmt(mid)} ${fmt(from.y)}, ${fmt(mid)} ${fmt(to.y)}, ${fmt(to.x)} ${fmt(to.y)}`;
+  }
+  return d;
+}
+
+function brandLine(values, max, color) {
+  const points = [];
+  for (let offset = 0; offset < brandChartCount(); offset += 1) {
+    const seed = brandSeedIndex(brandChartDate(offset));
+    if (seed == null || values[seed] == null) continue;
+    points.push({ x: brandX(offset), y: brandY(values[seed], max) });
+  }
+  if (points.length === 1) {
+    return brandSvg("circle", { cx: points[0].x, cy: points[0].y, r: 2.5, fill: color });
+  }
+  return brandSvg("path", {
+    d: points.length ? brandSmoothPath(points) : "",
+    fill: "none",
+    stroke: color,
+    "stroke-width": 2,
+    "stroke-linejoin": "round",
+    "stroke-linecap": "round",
+    "vector-effect": "non-scaling-stroke",
+  });
+}
+
+function brandFrame(svg, max, ticks, rightLabel) {
+  const { w, h, l, r, t, b } = BRAND_PLOT;
+  for (const tick of ticks) {
+    const y = brandY(tick, max);
+    svg.append(brandSvg("line", {
+      x1: l, x2: w - r, y1: y, y2: y,
+      stroke: "#e7e4da",
+      "stroke-width": 1,
+      "vector-effect": "non-scaling-stroke",
+    }));
+    const left = brandSvg("text", { x: l - 8, y: y + 4, "text-anchor": "end", "data-font-px": "12" });
+    left.textContent = brandNum(tick);
+    svg.append(left);
+    if (rightLabel) {
+      const rightValue = Math.round((tick / max) * rightLabel.max);
+      const right = brandSvg("text", { x: w - r + 8, y: y + 4, "data-font-px": "12" });
+      right.textContent = brandNum(rightValue);
+      svg.append(right);
+    }
+  }
+  for (const offset of brandAxisOffsets(brandChartCount())) {
+    const label = brandSvg("text", { x: brandX(offset), y: h - 8, "text-anchor": "middle", "data-font-px": "12" });
+    label.textContent = brandChartLabel(brandChartDate(offset));
+    svg.append(label);
+  }
+  const cross = brandSvg("line", {
+    class: "brand-crosshair",
+    x1: 0, x2: 0, y1: t, y2: h - b,
+    stroke: "#8a877e",
+    "stroke-width": 1,
+    "stroke-dasharray": "3 3",
+    "vector-effect": "non-scaling-stroke",
+    visibility: "hidden",
+    "pointer-events": "none",
+  });
+  svg.append(cross);
+}
+
+function brandEventTime(event) {
+  if (event.date) {
+    const [year, month, day] = event.date.split("-").map(Number);
+    return new Date(year, month - 1, day);
+  }
+  return brandDay(event.day);
+}
+
+function brandEventLabel(event) {
+  return brandEventTime(event).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+function brandEventDateValue(event) {
+  const date = brandEventTime(event);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function brandEventIndex(event) {
+  return brandChartOffset(brandEventTime(event));
+}
+
+function brandEventMarks(svg) {
+  const base = BRAND_PLOT.h - BRAND_PLOT.b;
+  const seen = new Map();
+  for (const event of BRAND_EXAMPLE.events) {
+    if (!brandEventVisible(event)) continue;
+    const index = brandEventIndex(event);
+    if (index == null) continue;
+    const slot = seen.get(index) || 0;
+    seen.set(index, slot + 1);
+    const x = brandX(index) + slot * 18;
+    const group = brandSvg("g");
+    const title = brandSvg("title");
+    title.textContent = `${event.name} · ${brandEventLabel(event)}`;
+    const line = brandSvg("line", {
+      x1: x, x2: x, y1: BRAND_PLOT.t, y2: base,
+      stroke: "#b7b2a6",
+      "stroke-width": 1,
+      "stroke-dasharray": "2 3",
+      "vector-effect": "non-scaling-stroke",
+      "pointer-events": "none",
+    });
+    const hit = brandSvg("g", { class: "brand-event-marker", tabindex: "0", role: "button" });
+    hit.dataset.eventId = event.id;
+    hit.append(brandSvg("circle", { cx: x, cy: base, r: 14, fill: "transparent" }));
+    const circle = brandSvg("circle", {
+      cx: x, cy: base, r: 8,
+      fill: "#fff",
+      stroke: "#141413",
+      "stroke-width": 1.4,
+      "vector-effect": "non-scaling-stroke",
+    });
+    const letter = brandSvg("text", {
+      x, y: base + 3.5, "text-anchor": "middle",
+      fill: "#141413", "font-size": 9, "font-weight": 700, "data-font-px": "9",
+    });
+    letter.textContent = event.mark;
+    hit.append(title, circle, letter);
+    group.append(line, hit);
+    svg.append(group);
+  }
+}
+
+function brandAccountSeries(account) {
+  const linkedin = BRAND_DAILY[account.id].linkedin;
+  const x = BRAND_DAILY[account.id].x;
+  return linkedin.map((value, index) => {
+    if (brandUi.network === "linkedin") return value;
+    if (brandUi.network === "x") return x[index];
+    return value + x[index];
+  });
+}
+
+function brandMakeSvg(label) {
+  const svg = brandSvg("svg", {
+    viewBox: `0 0 ${BRAND_PLOT.w} ${BRAND_PLOT.h}`,
+    role: "img",
+    "aria-label": label,
+  });
+  return svg;
+}
+
+function brandMountMarkers(svg, seriesByAccount) {
+  for (const post of BRAND_EXAMPLE.posts) {
+    if (!brandPostVisible(post)) continue;
+    const account = BRAND_EXAMPLE.accounts.find((item) => item.id === post.accountId);
+    const offset = brandChartOffset(brandDay(post.day));
+    if (offset == null) continue;
+    const value = seriesByAccount[post.accountId][post.day];
+    const max = svg.dataset.max;
+    const x = brandX(offset);
+    const y = brandY(value, Number(max));
+    const group = brandSvg("g", { class: "brand-marker", tabindex: "0", role: "button" });
+    group.dataset.postId = post.id;
+    group.append(brandSvg("circle", { cx: x, cy: y, r: 12, fill: "transparent" }));
+    group.append(brandSvg("circle", {
+      cx: x,
+      cy: y,
+      r: 5,
+      fill: "#fff",
+      stroke: "#141413",
+      "stroke-width": 1.2,
+      "vector-effect": "non-scaling-stroke",
+    }));
+    const glyphSize = 6;
+    const glyph = brandSvg("svg", {
+      x: x - glyphSize / 2,
+      y: y - glyphSize / 2,
+      width: glyphSize,
+      height: glyphSize,
+      viewBox: "0 0 24 24",
+      "aria-hidden": "true",
+    });
+    glyph.append(brandSvg("path", post.network === "x"
+      ? { fill: "#141413", d: BRAND_X_PATH }
+      : { fill: "#0A66C2", d: BRAND_LINKEDIN_PATH }));
+    group.append(glyph);
+    const title = brandSvg("title");
+    title.textContent = `${account.name}, ${post.network === "x" ? "X" : "LinkedIn"} post, ${brandDayLabel(post.day, true)}`;
+    group.append(title);
+    svg.append(group);
+  }
+}
+
+function brandTipNode(post) {
+  const account = BRAND_EXAMPLE.accounts.find((item) => item.id === post.accountId);
+  const tip = brandEl("article", `brand-tip${post.sketch ? " is-sketch" : ""}`);
+  tip.dataset.postId = post.id;
+  tip.hidden = true;
+  tip.append(brandEl("h4", "brand-tip-who", account.name));
+  const when = brandEl("p", "brand-tip-when");
+  when.append(brandMark(post.network), document.createTextNode(` · ${brandDayLabel(post.day, true)}, ${post.time}`));
+  tip.append(when);
+  tip.append(brandEl("p", "brand-tip-text", post.text));
+  const stats = brandEl("div", "brand-tip-stats");
+  const rows = post.stats || {
+    Impressions: brandNum(brandAccountSeries(account)[post.day]),
+    Note: "Example marker",
+  };
+  for (const [label, value] of Object.entries(rows)) {
+    const row = brandEl("div");
+    row.append(brandEl("span", null, label));
+    row.append(brandEl("b", null, value));
+    stats.append(row);
+  }
+  tip.append(stats);
+  const foot = brandEl("div", "brand-tip-foot");
+  foot.append(brandMarked(post.network, " · example"));
+  const open = brandEl("button", "brand-tip-open", "Open post");
+  open.type = "button";
+  open.addEventListener("click", (event) => {
+    event.stopPropagation();
+    brandShowSoon(open, "Post links will open the live post once the account is connected.");
+  });
+  foot.append(open);
+  tip.append(foot);
+  tip.addEventListener("mouseenter", () => clearTimeout(brandTipTimer));
+  tip.addEventListener("mouseleave", brandScheduleHideTips);
+  return tip;
+}
+
+function brandPlaceTip(tip, post, max) {
+  const account = BRAND_EXAMPLE.accounts.find((item) => item.id === post.accountId);
+  const offset = brandChartOffset(brandDay(post.day));
+  if (offset == null) return;
+  const value = brandAccountSeries(account)[post.day];
+  const x = brandX(offset);
+  const y = brandY(value, max);
+  const xPercent = (x / BRAND_PLOT.w) * 100;
+  const yPercent = (y / BRAND_PLOT.h) * 100;
+  const shift = xPercent > 70 ? "-86%" : xPercent < 24 ? "-6%" : "-32%";
+  const below = y < BRAND_PLOT.t + (BRAND_PLOT.h - BRAND_PLOT.t - BRAND_PLOT.b) * 0.62;
+  tip.style.left = `${xPercent}%`;
+  tip.style.top = `${yPercent}%`;
+  tip.style.transform = below ? `translate(${shift}, 16px)` : `translate(${shift}, calc(-100% - 14px))`;
+}
+
+function brandHideTips() {
+  const overlay = document.querySelector("#brandImprPlot .brand-overlay");
+  if (!overlay) return;
+  for (const tip of overlay.querySelectorAll(".brand-tip")) tip.hidden = true;
+}
+
+function brandShowMatchedTip(match) {
+  clearTimeout(brandTipTimer);
+  const overlay = document.querySelector("#brandImprPlot .brand-overlay");
+  if (!overlay) return;
+  for (const tip of overlay.querySelectorAll(".brand-tip")) tip.hidden = !match(tip);
+}
+
+function brandShowTip(id) {
+  brandShowMatchedTip((tip) => tip.dataset.postId === id);
+}
+
+function brandShowEventTip(id) {
+  brandShowMatchedTip((tip) => tip.dataset.eventId === id);
+}
+
+function brandScheduleHideTips() {
+  clearTimeout(brandTipTimer);
+  brandTipTimer = setTimeout(brandHideTips, 80);
+}
+
+function brandEventTipNode(event) {
+  const tip = brandEl("article", "brand-tip");
+  tip.dataset.eventId = event.id;
+  tip.hidden = true;
+  const when = brandEventTime(event).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  tip.append(brandEl("p", "brand-tip-when", `${brandEventTypeMeta(event.type).label} · ${when} · ${event.who}`));
+  tip.append(brandEl("h4", "brand-tip-who", event.name));
+  let body = event.blurb || "";
+  if (!body) {
+    const bits = [];
+    if (typeof event.linkedin === "number") bits.push(`LinkedIn ${brandSigned(event.linkedin, "%")}`);
+    if (typeof event.x === "number") bits.push(`X ${brandSigned(event.x, "%")}`);
+    if (typeof event.search === "number") bits.push(`search ${brandSigned(event.search, "%")}`);
+    if (event.leads != null && event.leads !== "") bits.push(`leads ${event.leads}${event.leadsNote ? ` (${event.leadsNote})` : ""}`);
+    body = bits.length ? `Next 7 days: ${bits.join(", ")}` : "The 7-day change fills in from the timeline.";
+  }
+  tip.append(brandEl("p", "brand-tip-text", body));
+  const foot = brandEl("div", "brand-tip-foot");
+  const open = event.link ? document.createElement("a") : brandEl("button");
+  open.className = "brand-tip-open";
+  open.textContent = "Open source";
+  if (event.link) {
+    open.href = event.link;
+    open.target = "_blank";
+    open.rel = "noopener noreferrer";
+    open.addEventListener("click", (click) => click.stopPropagation());
+  } else {
+    open.type = "button";
+    open.addEventListener("click", (click) => {
+      click.stopPropagation();
+      brandShowSoon(open, "Event links will open the source once events are stored.");
+    });
+  }
+  foot.append(open);
+  tip.append(foot);
+  tip.addEventListener("mouseenter", () => clearTimeout(brandTipTimer));
+  tip.addEventListener("mouseleave", brandScheduleHideTips);
+  return tip;
+}
+
+function brandPlaceEventTip(tip, event, slot) {
+  const x = brandX(brandEventIndex(event)) + slot * 18;
+  const y = BRAND_PLOT.h - BRAND_PLOT.b;
+  const xPercent = (x / BRAND_PLOT.w) * 100;
+  const shift = xPercent > 70 ? "-86%" : xPercent < 24 ? "-6%" : "-32%";
+  tip.style.left = `${xPercent}%`;
+  tip.style.top = `${(y / BRAND_PLOT.h) * 100}%`;
+  tip.style.transform = `translate(${shift}, calc(-100% - 16px))`;
+}
+
+function brandIndexFromClient(clientX, rect) {
+  const count = brandChartCount();
+  if (!rect.width || count <= 1) return 0;
+  const viewX = ((clientX - rect.left) / rect.width) * BRAND_PLOT.w;
+  const inner = BRAND_PLOT.w - BRAND_PLOT.l - BRAND_PLOT.r;
+  const ratio = (viewX - BRAND_PLOT.l) / inner;
+  return Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
+}
+
+function brandMoveCrosshair(clientX) {
+  const source = document.querySelector("#brandImprPlot svg");
+  if (!source) return;
+  const rect = source.getBoundingClientRect();
+  const index = brandIndexFromClient(clientX, rect);
+  for (const svg of document.querySelectorAll(".brand-plot svg")) {
+    const line = svg.querySelector(".brand-crosshair");
+    if (!line) continue;
+    const x = brandX(index);
+    line.setAttribute("x1", x);
+    line.setAttribute("x2", x);
+    line.setAttribute("visibility", "visible");
+  }
+}
+
+function brandClearCrosshair() {
+  for (const line of document.querySelectorAll(".brand-crosshair")) {
+    line.setAttribute("visibility", "hidden");
+  }
+}
+
+function brandBindMarker(marker, show) {
+  marker.addEventListener("mouseenter", () => {
+    clearTimeout(brandTipTimer);
+    show();
+  });
+  marker.addEventListener("focus", show);
+  marker.addEventListener("mouseleave", brandScheduleHideTips);
+  marker.addEventListener("blur", brandHideTips);
+}
+
+function brandBindPlot(plot) {
+  plot.addEventListener("mousemove", (event) => {
+    if (event.target.closest(".brand-tip")) return;
+    brandMoveCrosshair(event.clientX);
+  });
+  plot.addEventListener("mouseleave", () => {
+    brandClearCrosshair();
+    clearTimeout(brandTipTimer);
+    brandHideTips();
+  });
+  for (const marker of plot.querySelectorAll(".brand-marker")) {
+    brandBindMarker(marker, () => brandShowTip(marker.dataset.postId));
+  }
+  for (const marker of plot.querySelectorAll(".brand-event-marker")) {
+    brandBindMarker(marker, () => brandShowEventTip(marker.dataset.eventId));
+  }
+}
+
+function brandLegendItem(label, swatch) {
+  const item = brandEl("li");
+  item.append(swatch);
+  item.append(label instanceof Node ? label : document.createTextNode(label));
+  return item;
+}
+
+function brandSwatchLine(color) {
+  const swatch = brandEl("span", "brand-swatch");
+  swatch.style.color = color;
+  return swatch;
+}
+
+function brandKpiCard(label, value, noteHtml, extra) {
+  const card = brandEl("article", "dash-card brand-kpi");
+  const heading = brandEl("h3", "dash-label");
+  heading.append(label);
+  card.append(heading);
+  card.append(brandEl("p", "brand-kpi-value", value));
+  if (noteHtml) {
+    const note = brandEl("p", "brand-kpi-note");
+    note.append(noteHtml);
+    card.append(note);
+  }
+  if (extra) card.append(extra);
+  return card;
+}
+
+function brandNote(deltaClass, lead, rest) {
+  const wrap = document.createDocumentFragment();
+  wrap.append(brandEl("span", `brand-delta ${deltaClass}`, lead));
+  if (rest) wrap.append(document.createTextNode(` ${rest}`));
+  return wrap;
+}
+
+function brandPaintKpis() {
+  const mount = document.getElementById("brandKpis");
+  const accounts = brandVisibleAccounts();
+  const networks = brandVisibleNetworks();
+  let impressions = 0;
+  let linkedinImpr = 0;
+  let xImpr = 0;
+  let followers = 0;
+  let engagementWeight = 0;
+  let postsLi = 0;
+  let postsX = 0;
+  for (const account of accounts) {
+    for (const network of networks) {
+      const row = account.networks[network];
+      impressions += row.impressions;
+      followers += row.followerDelta;
+      engagementWeight += row.impressions * row.engagement;
+      if (network === "linkedin") {
+        linkedinImpr += row.impressions;
+        postsLi += account.posts.linkedin;
+      } else {
+        xImpr += row.impressions;
+        postsX += account.posts.x;
+      }
+    }
+  }
+  const full = brandIsFullExample();
+  const engagement = impressions ? engagementWeight / impressions : 0;
+  const reachLabel = document.createDocumentFragment();
+  if (brandUi.account === "all") {
+    reachLabel.append("Combined reach (");
+    networks.forEach((network, index) => {
+      if (index) reachLabel.append(" + ");
+      reachLabel.append(brandMark(network));
+    });
+    reachLabel.append(") · 30d · impressions");
+  } else {
+    reachLabel.append(accounts[0].name);
+    if (networks.length === 1) {
+      reachLabel.append(" · ");
+      reachLabel.append(brandMark(networks[0]));
+    }
+    reachLabel.append(" · 30d · impressions");
+  }
+  const imprNote = full
+    ? brandNote("is-up", BRAND_EXAMPLE.headline.impressionDelta, `vs prev. 30d (${brandNum(BRAND_EXAMPLE.previousImpressions)})`)
+    : null;
+  const imprCard = brandKpiCard(reachLabel, brandNum(impressions), imprNote);
+  if (networks.length === 2 && impressions) {
+    const liShare = Math.round((linkedinImpr / impressions) * 100);
+    const split = brandEl("div", "brand-split");
+    const liBar = brandEl("span", "brand-split-li");
+    const xBar = brandEl("span", "brand-split-x");
+    liBar.style.width = `${liShare}%`;
+    xBar.style.width = `${100 - liShare}%`;
+    split.append(liBar, xBar);
+    const key = brandEl("div", "brand-split-key");
+    key.append(
+      brandMarked("linkedin", ` ${brandNum(linkedinImpr)} (${liShare}%)`),
+      brandMarked("x", ` ${brandNum(xImpr)} (${100 - liShare}%)`),
+    );
+    imprCard.append(split, key);
+  }
+  const followerNote = full
+    ? brandNote("is-up", BRAND_EXAMPLE.headline.followerDelta, "")
+    : null;
+  const followerValue = full ? BRAND_EXAMPLE.headline.newFollowers : brandSigned(followers);
+  const engagementNote = full
+    ? brandNote("is-up", BRAND_EXAMPLE.headline.engagementDelta, "")
+    : null;
+  const postBits = document.createDocumentFragment();
+  const postParts = [];
+  if (networks.includes("linkedin")) postParts.push(["linkedin", postsLi]);
+  if (networks.includes("x")) postParts.push(["x", postsX]);
+  postParts.forEach(([network, count], index) => {
+    if (index) postBits.append(" · ");
+    postBits.append(brandMarked(network, ` ${count}`));
+  });
+  const events = BRAND_EXAMPLE.events.filter(brandEventVisible);
+  mount.replaceChildren(
+    imprCard,
+    brandKpiCard(
+      brandUi.account === "all" ? "New followers (all accounts)" : "New followers",
+      followerValue,
+      followerNote,
+    ),
+    brandKpiCard(
+      "Avg engagement (posts)",
+      full ? BRAND_EXAMPLE.headline.engagement : `${engagement.toFixed(1)}%`,
+      engagementNote,
+    ),
+    brandKpiCard("Posts published", brandNum(postsLi + postsX), postBits),
+    brandKpiCard("Events logged", String(events.length)),
+  );
+}
+
+function brandStat(value, delta, suffix) {
+  const stat = brandEl("span", "brand-stat");
+  stat.append(brandEl("b", null, value));
+  stat.append(brandEl("small", `brand-delta ${brandDeltaClass(delta)}`, suffix));
+  return stat;
+}
+
+function brandPaintAccounts() {
+  const mount = document.getElementById("brandAccounts");
+  mount.replaceChildren();
+  const networks = brandVisibleNetworks();
+  for (const account of BRAND_EXAMPLE.accounts) {
+    const selected = brandUi.account === account.id;
+    const muted = brandUi.account !== "all" && !selected;
+    const card = brandEl("button", `dash-card brand-account${selected ? " is-selected" : ""}${muted ? " is-muted" : ""}`);
+    card.type = "button";
+    card.setAttribute("aria-pressed", selected ? "true" : "false");
+    const head = brandEl("div", "brand-account-head");
+    head.append(brandEl("h3", "brand-account-name", account.name), brandEl("p", "brand-account-role", account.role));
+    const grid = brandEl("div", "brand-account-grid");
+    grid.append(brandEl("span"));
+    for (const label of ["Followers", "Impr.", "Eng.", "Visits"]) {
+      grid.append(brandEl("span", "brand-col", label));
+    }
+    for (const network of networks) {
+      const row = account.networks[network];
+      const net = brandEl("span", "brand-net");
+      net.append(brandMark(network));
+      grid.append(net);
+      grid.append(brandStat(brandNum(row.followers), row.followerDelta, brandSigned(row.followerDelta)));
+      grid.append(brandStat(brandNum(row.impressions), row.impressionDelta, brandSigned(row.impressionDelta, "%")));
+      grid.append(brandStat(`${row.engagement.toFixed(1)}%`, row.engagementDelta, row.engagementDelta > 0 ? `+${row.engagementDelta.toFixed(1)} pp` : row.engagementDelta < 0 ? `−${Math.abs(row.engagementDelta).toFixed(1)} pp` : "+0.0 pp"));
+      grid.append(brandStat(brandNum(row.visits), row.visitDelta, brandSigned(row.visitDelta, "%")));
+    }
+    card.append(head, grid);
+    card.addEventListener("click", () => {
+      brandUi.account = selected ? "all" : account.id;
+      brandCloseMenus();
+      brandPaint();
+    });
+    mount.append(card);
+  }
+}
+
+function brandSpark(values, color, bars) {
+  const svg = brandSvg("svg", { class: "brand-spark", viewBox: "0 0 128 42", "aria-hidden": "true" });
+  const max = Math.max(...values, 1);
+  if (bars) {
+    values.forEach((value, index) => {
+      if (!value) return;
+      const x = 4 + (index / (values.length - 1)) * 120;
+      svg.append(brandSvg("rect", {
+        x: x - 1.2,
+        y: 42 - 28,
+        width: 2.4,
+        height: 28,
+        rx: 1,
+        fill: color,
+      }));
+    });
+    return svg;
+  }
+  const points = values.map((value, index) => ({
+    x: 2 + (index / (values.length - 1)) * 124,
+    y: 4 + (1 - value / max) * 34,
+  }));
+  svg.append(brandSvg("path", {
+    d: brandSmoothPath(points),
+    fill: "none",
+    stroke: color,
+    "stroke-width": 1.6,
+    "stroke-linecap": "round",
+  }));
+  return svg;
+}
+
+function brandPaintSignals() {
+  const mount = document.getElementById("brandSignals");
+  const spec = [
+    [BRAND_EXAMPLE.signals.searches, BRAND_SEARCHES, false],
+    [BRAND_EXAMPLE.signals.visits, BRAND_VISITS, false],
+    [BRAND_EXAMPLE.signals.leads, BRAND_EXAMPLE.signals.leads.days, true],
+  ];
+  mount.replaceChildren();
+  for (const [signal, series, bars] of spec) {
+    const card = brandEl("article", "dash-card brand-signal");
+    const head = brandEl("div", "brand-signal-head");
+    const source = brandEl("p", "brand-source");
+    if (signal.sourceMark) source.append(brandMark(signal.sourceMark));
+    else source.textContent = signal.source;
+    head.append(brandEl("h3", "brand-signal-name", signal.name), source);
+    const body = brandEl("div", "brand-signal-body");
+    const copy = brandEl("div");
+    copy.append(brandEl("p", "brand-signal-value", brandNum(signal.value)));
+    const delta = (signal.value - signal.previous) / signal.previous;
+    const note = brandEl("p", "brand-signal-note");
+    note.append(brandNote("is-up", brandSigned(Math.round(delta * 100), "%"), `vs prev. 30d (${brandNum(signal.previous)})`));
+    copy.append(note);
+    body.append(copy, brandSpark(series, signal.color, bars));
+    card.append(head, body, brandEl("p", "brand-signal-fine", signal.fine));
+    mount.append(card);
+  }
+}
+
+function brandPaintImprChart() {
+  const panel = document.getElementById("brandImprPanel");
+  const accounts = brandVisibleAccounts();
+  const series = {};
+  let peak = 1;
+  for (const account of accounts) {
+    series[account.id] = brandAccountSeries(account);
+    const visible = [];
+    for (let offset = 0; offset < brandChartCount(); offset += 1) {
+      const seed = brandSeedIndex(brandChartDate(offset));
+      if (seed != null) visible.push(series[account.id][seed]);
+    }
+    if (visible.length) peak = Math.max(peak, ...visible);
+  }
+  const max = brandAxisMax(peak);
+  const ticks = [];
+  const step = max <= 100 ? max / 4 : max <= 400 ? max / 4 : 250;
+  for (let tick = 0; tick <= max; tick += step) ticks.push(tick);
+
+  panel.replaceChildren();
+  const head = brandEl("div", "brand-panel-head");
+  const title = brandEl("h3", "brand-panel-title");
+  title.append("Impressions per account (");
+  brandVisibleNetworks().forEach((network, index) => {
+    if (index) title.append(" + ");
+    title.append(brandMark(network));
+  });
+  title.append(") · daily");
+  head.append(title);
+  const legend = brandEl("ul", "brand-legend");
+  for (const account of BRAND_EXAMPLE.accounts) {
+    const item = brandLegendItem(account.name.split(" ")[0] === "MHN" ? "MHN Labs" : account.name.split(" ")[0], brandSwatchLine(account.color));
+    if (brandUi.account !== "all" && brandUi.account !== account.id) item.classList.add("is-muted");
+    legend.append(item);
+  }
+  const liDot = brandEl("span", "brand-dot");
+  liDot.style.color = "#141413";
+  const xDot = brandEl("span", "brand-dot");
+  xDot.style.color = "#141413";
+  legend.append(
+    brandLegendItem(brandMark("linkedin"), liDot),
+    brandLegendItem(brandMark("x"), xDot),
+    ...BRAND_EVENT_TYPES.map((type) => brandLegendItem(type.label, Object.assign(brandEl("span", "brand-event-key"), { textContent: type.mark }))),
+  );
+  head.append(legend);
+
+  const plot = brandEl("div", "brand-plot");
+  plot.id = "brandImprPlot";
+  const svg = brandMakeSvg(`Daily impressions by account, ${brandRangeLabel(brandUi.rangeStart, brandUi.rangeEnd)}. Example data.`);
+  svg.dataset.max = String(max);
+  brandFrame(svg, max, ticks);
+  brandEventMarks(svg);
+  for (const account of accounts) svg.append(brandLine(series[account.id], max, account.color));
+  brandMountMarkers(svg, series);
+  svg.append(svg.querySelector(".brand-crosshair"));
+  const overlay = brandEl("div", "brand-overlay");
+  for (const post of BRAND_EXAMPLE.posts) {
+    if (!brandPostVisible(post) || brandChartOffset(brandDay(post.day)) == null) continue;
+    const tip = brandTipNode(post);
+    brandPlaceTip(tip, post, max);
+    overlay.append(tip);
+  }
+  const eventSlots = new Map();
+  for (const event of BRAND_EXAMPLE.events) {
+    if (!brandEventVisible(event) || brandEventIndex(event) == null) continue;
+    const index = brandEventIndex(event);
+    const slot = eventSlots.get(index) || 0;
+    eventSlots.set(index, slot + 1);
+    const tip = brandEventTipNode(event);
+    brandPlaceEventTip(tip, event, slot);
+    overlay.append(tip);
+  }
+  plot.append(svg, overlay);
+  panel.append(
+    head,
+    plot,
+    brandEl("p", "brand-chart-foot", "Hover a numbered post or an event marker for its card. The line moves with the account, network, and date filters."),
+  );
+  brandBindPlot(plot);
+}
+
+function brandPaintSignalChart() {
+  const panel = document.getElementById("brandSignalPanel");
+  const max = 100;
+  panel.replaceChildren();
+  const head = brandEl("div", "brand-panel-head");
+  head.append(brandEl("h3", "brand-panel-title", "Business signals · same timeline"));
+  const legend = brandEl("ul", "brand-legend");
+  legend.append(
+    brandLegendItem(brandMarked("google", " Branded searches"), brandSwatchLine("#c4543a")),
+    brandLegendItem("mhnlabs.com", brandSwatchLine("#141413")),
+    brandLegendItem("Inbound leads", brandSwatchLine("#141413")),
+  );
+  legend.lastElementChild.querySelector(".brand-swatch").style.borderTopWidth = "6px";
+  head.append(legend);
+
+  const plot = brandEl("div", "brand-plot");
+  plot.id = "brandSignalPlot";
+  const svg = brandMakeSvg("Branded searches, direct visits, and inbound leads on the same dates. Example data.");
+  brandFrame(svg, max, [0, 20, 40, 60, 80, 100], { max: 20 });
+  brandEventMarks(svg);
+  const base = BRAND_PLOT.h - BRAND_PLOT.b;
+  BRAND_EXAMPLE.signals.leads.days.forEach((count, index) => {
+    if (!count) return;
+    const offset = brandChartOffset(brandDay(index));
+    if (offset == null) return;
+    const x = brandX(offset);
+    const height = 46;
+    const bar = brandSvg("rect", {
+      x: x - 2.5,
+      y: base - height,
+      width: 5,
+      height,
+      rx: 1,
+      fill: "#141413",
+    });
+    const title = brandSvg("title");
+    title.textContent = `${brandDayLabel(index, true)}: ${count} inbound lead`;
+    bar.append(title);
+    svg.append(bar);
+  });
+  svg.append(brandLine(BRAND_VISITS, max, "#141413"));
+  svg.append(brandLine(BRAND_SEARCHES.map((value) => (value / 20) * max), max, "#c4543a"));
+  svg.append(svg.querySelector(".brand-crosshair"));
+  plot.append(svg);
+  panel.append(
+    head,
+    plot,
+    brandEl("p", "brand-chart-foot", "Visits use the left axis (0–100 a day). Branded searches use the right axis (0–20 a day). Black bars mark days with an inbound lead. Both charts share one date axis, so the hover line stays in step."),
+  );
+  brandBindPlot(plot);
+}
+
+function brandPaintEvents() {
+  const card = document.getElementById("brandEventsCard");
+  card.replaceChildren();
+  const head = brandEl("div", "brand-events-head");
+  head.append(brandEl("h3", "brand-events-title", "Marketing events · last 30 days"));
+  head.append(brandEl("p", "brand-events-note", "Δ = 7 days after vs 7 days before (all accounts)"));
+  const wrap = brandEl("div", "brand-table-wrap");
+  const table = brandEl("table", "brand-table");
+  const thead = brandEl("thead");
+  const headRow = brandEl("tr");
+  for (const [label, numeric] of [
+    ["Date", false],
+    ["Type", false],
+    ["Event", false],
+    ["Who", false],
+    ["Link", false],
+  ]) {
+    headRow.append(brandEl("th", numeric ? "is-num" : "", label));
+  }
+  for (const [kind, label] of [
+    ["linkedin", "LinkedIn impression change"],
+    ["x", "X impression change"],
+    ["google", "Branded search change"],
+  ]) {
+    const th = brandEl("th", "is-num");
+    th.setAttribute("aria-label", label);
+    th.append(brandMark(kind), document.createTextNode(" Δ"));
+    headRow.append(th);
+  }
+  headRow.append(brandEl("th", "is-num", "Leads (14d)"));
+  thead.append(headRow);
+  const tbody = brandEl("tbody");
+  const events = [...BRAND_EXAMPLE.events].sort((a, b) => brandEventTime(a) - brandEventTime(b));
+  for (const event of events) {
+    if (!brandEventVisible(event)) continue;
+    const row = brandEl("tr");
+    row.dataset.eventId = event.id;
+    row.append(brandEl("td", null, brandEventLabel(event)));
+    const type = brandEl("td");
+    type.append(brandEl("span", "brand-event-mark", event.mark));
+    row.append(type);
+    const name = brandEl("td");
+    const nameButton = brandEl("button", "brand-event-name", event.name);
+    nameButton.type = "button";
+    nameButton.setAttribute("aria-label", `Edit ${event.name}`);
+    nameButton.addEventListener("click", () => brandOpenEventDialog(event.id));
+    name.append(nameButton);
+    if (brandEventIndex(event) == null) {
+      name.append(brandEl("span", "brand-event-aside", "Outside the chart range"));
+    }
+    row.append(name);
+    row.append(brandEl("td", null, event.who));
+    const linkCell = brandEl("td");
+    if (event.link) {
+      const link = document.createElement("a");
+      link.className = "brand-linkish";
+      link.href = event.link;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "open";
+      linkCell.append(link);
+    } else if (event.added) {
+      linkCell.className = "brand-pending";
+      linkCell.textContent = "—";
+    } else {
+      const link = brandEl("button", "brand-linkish", "open");
+      link.type = "button";
+      link.addEventListener("click", (click) => {
+        click.stopPropagation();
+        brandShowSoon(link, "Event links will open the source once events are stored.");
+      });
+      linkCell.append(link);
+    }
+    row.append(linkCell);
+    for (const delta of [event.linkedin, event.x, event.search]) {
+      if (typeof delta !== "number") {
+        row.append(brandEl("td", "is-num brand-pending", "—"));
+      } else {
+        row.append(brandEl("td", `is-num brand-delta ${brandDeltaClass(delta)}`, brandSigned(delta, "%")));
+      }
+    }
+    const leads = typeof event.leads === "number" || (typeof event.leads === "string" && event.leads !== "")
+      ? brandEl("td", "is-num", String(event.leads))
+      : brandEl("td", "is-num brand-pending", "—");
+    if (event.leadsNote) leads.append(brandEl("span", "brand-event-aside", event.leadsNote));
+    row.append(leads);
+    tbody.append(row);
+  }
+  if (!tbody.childElementCount) {
+    const empty = brandEl("tr");
+    const cell = brandEl("td", null, "No example events of that type.");
+    cell.colSpan = 9;
+    empty.append(cell);
+    tbody.append(empty);
+  }
+  table.append(thead, tbody);
+  wrap.append(table);
+  card.append(head, wrap);
+}
+
+function brandPaintControls() {
+  const page = document.querySelector(".brand-page");
+  for (const button of page.querySelectorAll("[data-brand-period]")) {
+    const on = button.dataset.brandPeriod === brandUi.period;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  for (const button of page.querySelectorAll("[data-brand-network]")) {
+    const on = button.dataset.brandNetwork === brandUi.network;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  const accountLabel = brandUi.account === "all"
+    ? "All 3"
+    : BRAND_EXAMPLE.accounts.find((account) => account.id === brandUi.account).name;
+  page.querySelector("[data-brand-account-label]").textContent = `Accounts: ${accountLabel}`;
+  const eventLabel = brandUi.eventType === "all"
+    ? "All types"
+    : brandEventTypeMeta(brandUi.eventType).label;
+  page.querySelector("[data-brand-event-label]").textContent = `Events: ${eventLabel}`;
+  for (const button of page.querySelectorAll("[data-brand-account]")) {
+    button.classList.toggle("is-active", button.dataset.brandAccount === brandUi.account);
+  }
+  for (const button of page.querySelectorAll("[data-brand-event]")) {
+    button.classList.toggle("is-active", button.dataset.brandEvent === brandUi.eventType);
+  }
+  const rangeLabel = page.querySelector("[data-brand-range-label]");
+  if (rangeLabel) rangeLabel.textContent = brandRangeLabel(brandUi.rangeStart, brandUi.rangeEnd);
+  const rangeStart = document.getElementById("brandRangeStart");
+  const rangeEnd = document.getElementById("brandRangeEnd");
+  if (rangeStart) rangeStart.value = brandUi.rangeStart;
+  if (rangeEnd) rangeEnd.value = brandUi.rangeEnd;
+  const note = document.getElementById("brandPeriodNote");
+  const hasExample = brandRangeHasExample();
+  note.hidden = hasExample;
+  note.textContent = hasExample
+    ? ""
+    : "The example series covers 16 Oct – 14 Nov, so this range has no daily points.";
+}
+
+function brandFitChartText(svg) {
+  const width = svg.getBoundingClientRect().width;
+  const viewWidth = svg.viewBox.baseVal.width;
+  if (!width || !viewWidth) return;
+  const scale = width / viewWidth;
+  for (const text of svg.querySelectorAll("text")) {
+    const px = Number(text.dataset.fontPx) || 12;
+    text.setAttribute("font-size", (px / scale).toFixed(3));
+  }
+}
+
+function brandFitAllChartText() {
+  for (const svg of document.querySelectorAll(".brand-plot > svg")) brandFitChartText(svg);
+}
+
+function brandPaint() {
+  if (!document.querySelector(".brand-page")) return;
+  brandPaintControls();
+  brandPaintKpis();
+  brandPaintAccounts();
+  brandPaintSignals();
+  brandPaintImprChart();
+  brandPaintSignalChart();
+  brandPaintEvents();
+  brandFitAllChartText();
+}
+
+function brandCloseMenus() {
+  clearTimeout(brandRangeHideTimer);
+  for (const menu of document.querySelectorAll("[data-brand-menu].is-open")) {
+    menu.classList.remove("is-open");
+    menu.querySelector(".brand-select, .brand-range")?.setAttribute("aria-expanded", "false");
+  }
+}
+
+function brandCancelRangeHide() {
+  clearTimeout(brandRangeHideTimer);
+}
+
+function brandScheduleRangeHide() {
+  clearTimeout(brandRangeHideTimer);
+  brandRangeHideTimer = setTimeout(() => {
+    const menu = document.querySelector("[data-brand-menu='brandRange']");
+    if (!menu?.classList.contains("is-open")) return;
+    menu.classList.remove("is-open");
+    menu.querySelector(".brand-range")?.setAttribute("aria-expanded", "false");
+  }, 320);
+}
+
+function brandShowSoon(anchor, message) {
+  const pop = document.getElementById("brandSoon");
+  const page = document.querySelector(".brand-page");
+  pop.textContent = message;
+  pop.hidden = false;
+  const anchorRect = anchor.getBoundingClientRect();
+  const pageRect = page.getBoundingClientRect();
+  const top = anchorRect.bottom - pageRect.top + page.scrollTop + 8;
+  let left = anchorRect.left - pageRect.left;
+  const width = Math.min(280, pageRect.width - 32);
+  if (left + width > pageRect.width - 16) left = pageRect.width - width - 16;
+  pop.style.top = `${top}px`;
+  pop.style.left = `${Math.max(16, left)}px`;
+  pop.style.width = `${width}px`;
+}
+
+function brandMenu(labelAttr, panel) {
+  const menu = brandEl("div", "brand-menu");
+  menu.dataset.brandMenu = labelAttr;
+  const button = brandEl("button", "brand-select");
+  button.type = "button";
+  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-haspopup", "true");
+  const label = brandEl("span");
+  label.dataset[labelAttr] = "";
+  button.append(label, brandEl("span", "brand-select-caret"));
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const willOpen = !menu.classList.contains("is-open");
+    brandCloseMenus();
+    document.getElementById("brandSoon").hidden = true;
+    if (willOpen) {
+      menu.classList.add("is-open");
+      button.setAttribute("aria-expanded", "true");
+    }
+  });
+  menu.append(button, panel);
+  return menu;
+}
+
+function brandBuildPage() {
+  const page = brandEl("div", "brand-page");
+  const intro = brandEl("header", "brand-intro");
+  const copy = brandEl("div");
+  copy.append(
+    brandEl("p", "brand-kicker", "Example data"),
+    brandEl("h1", "brand-title", "Brand — overview + timeline + business signals"),
+    (() => {
+      const lede = brandEl("p", "brand-lede");
+      const bit = (mark, text) => {
+        const span = brandEl("span", "brand-lede-bit");
+        span.append(mark, text);
+        return span;
+      };
+      lede.append(
+        "Every number on this page is a seeded example, so the layout can be judged before ",
+        bit(brandMark("linkedin"), ", "),
+        bit(brandMark("x"), ", "),
+        bit(brandMark("google"), " search, "),
+        "mhnlabs.com, and deals are connected.",
+      );
+      return lede;
+    })(),
+  );
+  intro.append(copy, brandEl("p", "brand-flag", "Example data only"));
+
+  const toolbar = brandEl("div", "brand-toolbar");
+  const periods = brandEl("div", "brand-seg");
+  periods.setAttribute("role", "group");
+  periods.setAttribute("aria-label", "Range");
+  for (const [id, label] of [["30d", "30d"], ["90d", "90d"], ["12m", "12m"], ["custom", "Custom"]]) {
+    const button = brandEl("button", null, label);
+    button.type = "button";
+    button.dataset.brandPeriod = id;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      brandCloseMenus();
+      if (id === "custom") {
+        brandToggleRangeMenu();
+        return;
+      }
+      brandApplyPeriod(id);
+      brandPaint();
+    });
+    periods.append(button);
+  }
+  const networks = brandEl("div", "brand-seg");
+  networks.setAttribute("role", "group");
+  networks.setAttribute("aria-label", "Network");
+  for (const id of ["all", "linkedin", "x"]) {
+    const button = brandEl("button");
+    button.type = "button";
+    button.dataset.brandNetwork = id;
+    if (id === "all") button.textContent = "All";
+    else button.append(brandMark(id));
+    button.addEventListener("click", () => {
+      brandUi.network = id;
+      brandCloseMenus();
+      brandPaint();
+    });
+    networks.append(button);
+  }
+
+  const accountPanel = brandEl("div", "brand-menu-panel");
+  accountPanel.setAttribute("role", "menu");
+  for (const [id, label] of [["all", "All 3"], ["labs", "MHN Labs"], ["marius", "Marius Vaičiulis"], ["mindaugas", "Mindaugas Katelynas"]]) {
+    const button = brandEl("button", null, label);
+    button.type = "button";
+    button.dataset.brandAccount = id;
+    button.addEventListener("click", () => {
+      brandUi.account = id;
+      brandCloseMenus();
+      brandPaint();
+    });
+    accountPanel.append(button);
+  }
+  const metricPanel = brandEl("div", "brand-menu-panel");
+  const impressions = brandEl("button", "is-active", "Impressions");
+  impressions.type = "button";
+  impressions.addEventListener("click", () => brandCloseMenus());
+  metricPanel.append(impressions, brandEl("p", "brand-menu-note", "Engagement, followers, and visits are on the cards. The daily example series is impressions."));
+  for (const label of ["Engagement", "Followers", "Profile visits"]) {
+    const button = brandEl("button", null, label);
+    button.type = "button";
+    button.disabled = true;
+    metricPanel.append(button);
+  }
+  const eventPanel = brandEl("div", "brand-menu-panel");
+  for (const [id, label] of [["all", "All types"], ...BRAND_EVENT_TYPES.map((type) => [type.id, type.label])]) {
+    const button = brandEl("button", null, label);
+    button.type = "button";
+    button.dataset.brandEvent = id;
+    button.addEventListener("click", () => {
+      brandUi.eventType = id;
+      brandCloseMenus();
+      brandPaint();
+    });
+    eventPanel.append(button);
+  }
+
+  const add = brandEl("button", "brand-action", "+ Add event");
+  add.type = "button";
+  add.id = "brandAddEventBtn";
+  add.addEventListener("click", (event) => {
+    event.stopPropagation();
+    brandCloseMenus();
+    const soon = document.getElementById("brandSoon");
+    if (soon) soon.hidden = true;
+    brandOpenEventDialog();
+  });
+  const importBtn = brandEl("button", "brand-action", "↓ Import CSV");
+  importBtn.type = "button";
+  importBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    brandCloseMenus();
+    brandShowSoon(importBtn, "CSV import is part of the layout. It will load posts and events once this tab is connected.");
+  });
+
+  const rangeMenu = brandEl("div", "brand-menu");
+  rangeMenu.dataset.brandMenu = "brandRange";
+  const rangeButton = brandEl("button", "brand-range");
+  rangeButton.type = "button";
+  rangeButton.setAttribute("aria-expanded", "false");
+  rangeButton.setAttribute("aria-haspopup", "dialog");
+  rangeButton.setAttribute("aria-label", "Edit date range");
+  const rangeLabel = brandEl("span");
+  rangeLabel.dataset.brandRangeLabel = "";
+  rangeLabel.textContent = brandRangeLabel(brandUi.rangeStart, brandUi.rangeEnd);
+  rangeButton.append(rangeLabel);
+  rangeButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const soon = document.getElementById("brandSoon");
+    if (soon) soon.hidden = true;
+    brandToggleRangeMenu();
+  });
+  const rangePanel = brandEl("div", "brand-menu-panel brand-range-panel");
+  rangePanel.setAttribute("role", "dialog");
+  rangePanel.setAttribute("aria-label", "Date range");
+  const startField = brandEl("label", null, "Start");
+  const startInput = brandEl("input");
+  startInput.id = "brandRangeStart";
+  startInput.type = "date";
+  startInput.value = brandUi.rangeStart;
+  startInput.addEventListener("change", brandOnRangePicked);
+  startField.append(startInput);
+  const endField = brandEl("label", null, "End");
+  const endInput = brandEl("input");
+  endInput.id = "brandRangeEnd";
+  endInput.type = "date";
+  endInput.value = brandUi.rangeEnd;
+  endInput.addEventListener("change", brandOnRangePicked);
+  endField.append(endInput);
+  rangePanel.append(startField, endField);
+  rangeMenu.append(rangeButton, rangePanel);
+  rangeMenu.addEventListener("mouseenter", brandCancelRangeHide);
+  rangeMenu.addEventListener("mouseleave", (event) => {
+    if (!rangeMenu.classList.contains("is-open")) return;
+    if (!event.relatedTarget) return;
+    brandScheduleRangeHide();
+  });
+
+  toolbar.append(
+    periods,
+    networks,
+    rangeMenu,
+    brandMenu("brandAccountLabel", accountPanel),
+    brandMenu("brandMetricLabel", metricPanel),
+    brandMenu("brandEventLabel", eventPanel),
+    brandEl("span", "brand-toolbar-spacer"),
+    add,
+    importBtn,
+  );
+
+  page.append(
+    intro,
+    toolbar,
+    brandEl("p", "brand-period-note"),
+    brandEl("div", "brand-kpis"),
+    brandEl("div", "brand-accounts"),
+    brandEl("h2", "brand-section", "Business signals"),
+    brandEl("div", "brand-signals"),
+    brandEl("article", "dash-card brand-panel"),
+    brandEl("article", "dash-card brand-panel"),
+    brandEl("p", "brand-defs", "Definitions, for when this is wired: account impressions are the daily sum of post views in the period. Engagement is engagements on posts published in the period, divided by their impressions. Followers are the count at the end of the period, and the delta is net new. A marker is one post. The conference and podcast lines are events. Branded search, direct visits, and inbound leads use the same dates. None of these figures are live."),
+    brandEl("article", "dash-card brand-events-card"),
+    brandEl("div", "brand-soon"),
+  );
+  page.querySelector(".brand-period-note").id = "brandPeriodNote";
+  page.querySelector(".brand-kpis").id = "brandKpis";
+  page.querySelector(".brand-accounts").id = "brandAccounts";
+  page.querySelector(".brand-signals").id = "brandSignals";
+  page.querySelectorAll(".brand-panel")[0].id = "brandImprPanel";
+  page.querySelectorAll(".brand-panel")[1].id = "brandSignalPanel";
+  page.querySelector(".brand-events-card").id = "brandEventsCard";
+  page.querySelector(".brand-soon").id = "brandSoon";
+  page.querySelector(".brand-soon").hidden = true;
+  const metricButton = page.querySelectorAll(".brand-select")[1];
+  metricButton.querySelector("span").textContent = "Metric: Impressions";
+  return page;
+}
+
+function brandBindPage() {
+  if (brandPageBuilt) return;
+  brandPageBuilt = true;
+  document.addEventListener("click", (event) => {
+    if (!document.querySelector(".brand-page")) return;
+    if (!event.target.closest("[data-brand-menu]")) brandCloseMenus();
+    const soon = document.getElementById("brandSoon");
+    if (soon && !soon.hidden && !event.target.closest("#brandSoon") && !event.target.closest(".brand-action") && !event.target.closest(".brand-linkish") && !event.target.closest(".brand-tip-open")) {
+      soon.hidden = true;
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !document.querySelector(".brand-page")) return;
+    const dialog = document.getElementById("brandEventOverlay");
+    if (dialog && !dialog.hidden) return;
+    brandCloseMenus();
+    const soon = document.getElementById("brandSoon");
+    if (soon) soon.hidden = true;
+  });
+  const chartTextObserver = new ResizeObserver(() => brandFitAllChartText());
+  for (const plot of document.querySelectorAll(".brand-plot")) chartTextObserver.observe(plot);
+}
+
+const BRAND_EVENTS_KEY = "mhn-brand-events";
+let brandEventsLoaded = false;
+
+function brandLoadAddedEvents() {
+  let raw = [];
+  try {
+    raw = JSON.parse(localStorage.getItem(BRAND_EVENTS_KEY) || "[]");
+  } catch {
+    raw = [];
+  }
+  if (!Array.isArray(raw)) return;
+  for (const event of raw) {
+    if (!event || typeof event.name !== "string" || typeof event.date !== "string") continue;
+    if (!BRAND_EVENT_TYPES.some((type) => type.id === event.type)) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(event.date)) continue;
+    const fields = {
+      date: event.date,
+      type: event.type,
+      mark: brandEventTypeMeta(event.type).mark,
+      name: event.name,
+      who: typeof event.who === "string" && event.who ? event.who : "Both",
+      link: typeof event.link === "string" ? event.link : "",
+    };
+    const existing = BRAND_EXAMPLE.events.find((item) => item.id === event.id);
+    if (existing) {
+      delete existing.day;
+      Object.assign(existing, fields, { edited: true });
+      continue;
+    }
+    BRAND_EXAMPLE.events.push({
+      id: String(event.id || `event-${event.date}`),
+      ...fields,
+      added: true,
+      linkedin: null,
+      x: null,
+      search: null,
+      leads: null,
+    });
+  }
+}
+
+function brandSaveAddedEvents() {
+  const stored = BRAND_EXAMPLE.events
+    .filter((event) => event.added || event.edited)
+    .map((event) => ({
+      id: event.id,
+      date: brandEventDateValue(event),
+      type: event.type,
+      name: event.name,
+      who: event.who,
+      link: event.link || "",
+      added: Boolean(event.added),
+    }));
+  localStorage.setItem(BRAND_EVENTS_KEY, JSON.stringify(stored));
+}
+
+function brandTodayValue() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function brandEventError(message) {
+  const error = document.getElementById("brandEventError");
+  if (!message) {
+    error.hidden = true;
+    error.textContent = "";
+    return;
+  }
+  error.hidden = false;
+  error.textContent = message;
+}
+
+function brandNormalizeLink(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (/\s/.test(trimmed)) return null;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let url;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (!url.hostname.includes(".")) return null;
+  return url.href;
+}
+
+const BRAND_EVENT_TYPES = [
+  { id: "media", label: "Media", mark: "M", placeholder: "Media appearance — Outlet name" },
+  { id: "hosting", label: "Hosting", mark: "H", placeholder: "Hosting — Show name" },
+  { id: "conference", label: "Conference", mark: "C", placeholder: "Conference talk — Event name" },
+  { id: "podcast", label: "Podcast", mark: "P", placeholder: "Podcast episode — Show name" },
+];
+
+function brandEventTypeMeta(id) {
+  return BRAND_EVENT_TYPES.find((type) => type.id === id) || BRAND_EVENT_TYPES[2];
+}
+
+function brandEnsureEventDialog() {
+  if (document.getElementById("brandEventOverlay")) return;
+  const overlay = brandEl("div", "modal-overlay");
+  overlay.id = "brandEventOverlay";
+  overlay.hidden = true;
+  const modal = brandEl("div", "modal modal-sm brand-event-dialog");
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-labelledby", "brandEventTitle");
+
+  const header = brandEl("div", "modal-header");
+  const title = brandEl("h2", null, "Add marketing event");
+  title.id = "brandEventTitle";
+  header.append(title);
+
+  const form = brandEl("form", "brand-event-form");
+  form.id = "brandEventForm";
+  const lead = brandEl("p", "modal-lead", "A talk, podcast, or other moment to mark on the timeline.");
+  lead.id = "brandEventLead";
+  form.append(lead);
+
+  const typeField = brandEl("div", "field");
+  typeField.append(brandEl("span", "field-label", "Type"));
+  const types = brandEl("div", "brand-seg");
+  types.id = "brandEventTypes";
+  types.setAttribute("role", "group");
+  types.setAttribute("aria-label", "Event type");
+  for (const type of BRAND_EVENT_TYPES) {
+    const button = brandEl("button", type.id === "conference" ? "is-active" : "", type.label);
+    button.type = "button";
+    button.dataset.eventType = type.id;
+    button.setAttribute("aria-pressed", type.id === "conference" ? "true" : "false");
+    button.addEventListener("click", () => {
+      for (const item of types.querySelectorAll("button")) {
+        const on = item === button;
+        item.classList.toggle("is-active", on);
+        item.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+      document.getElementById("brandEventName").placeholder = type.placeholder;
+    });
+    types.append(button);
+  }
+  typeField.append(types);
+
+  const nameField = brandEl("label", "field");
+  nameField.append(brandEl("span", "field-label", "Event"));
+  const name = brandEl("input");
+  name.id = "brandEventName";
+  name.type = "text";
+  name.maxLength = 120;
+  name.placeholder = "Conference talk — Event name";
+  name.autocomplete = "off";
+  nameField.append(name);
+
+  const dateField = brandEl("label", "field");
+  dateField.append(brandEl("span", "field-label", "Date"));
+  const date = brandEl("input");
+  date.id = "brandEventDate";
+  date.type = "date";
+  dateField.append(date);
+
+  const whoField = brandEl("label", "field");
+  whoField.append(brandEl("span", "field-label", "Who"));
+  const who = brandEl("select");
+  who.id = "brandEventWho";
+  for (const option of ["Marius", "Mindaugas", "Both", "MHN Labs"]) {
+    const item = brandEl("option", null, option);
+    item.value = option;
+    who.append(item);
+  }
+  whoField.append(who);
+
+  const linkField = brandEl("label", "field");
+  linkField.append(brandEl("span", "field-label", "Link"));
+  const link = brandEl("input");
+  link.id = "brandEventLink";
+  link.type = "text";
+  link.inputMode = "url";
+  link.placeholder = "Optional";
+  link.autocomplete = "off";
+  linkField.append(link);
+
+  const error = brandEl("p", "brand-event-error");
+  error.id = "brandEventError";
+  error.hidden = true;
+  error.setAttribute("role", "alert");
+
+  const actions = brandEl("div", "modal-actions");
+  const buttons = brandEl("div", "modal-actions-right");
+  const cancel = brandEl("button", "btn btn-ghost", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", brandCloseEventDialog);
+  const save = brandEl("button", "btn btn-primary", "Add event");
+  save.id = "brandEventSubmit";
+  save.type = "submit";
+  buttons.append(cancel, save);
+  actions.append(buttons);
+
+  form.append(
+    typeField,
+    nameField,
+    dateField,
+    whoField,
+    linkField,
+    brandEl("p", "field-hint", "The 7-day change and the lead count fill in from the timeline."),
+    error,
+    actions,
+  );
+  form.addEventListener("submit", brandSubmitEvent);
+  modal.append(header, form);
+  overlay.append(modal);
+  document.body.append(overlay);
+}
+
+let brandEventEditingId = null;
+
+function brandSetEventType(typeId) {
+  const types = document.getElementById("brandEventTypes");
+  for (const button of types.querySelectorAll("button")) {
+    const on = button.dataset.eventType === typeId;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  document.getElementById("brandEventName").placeholder = brandEventTypeMeta(typeId).placeholder;
+}
+
+function brandOpenEventDialog(eventId) {
+  brandEnsureEventDialog();
+  const form = document.getElementById("brandEventForm");
+  form.reset();
+  const existing = eventId
+    ? BRAND_EXAMPLE.events.find((item) => item.id === eventId)
+    : null;
+  brandEventEditingId = existing ? existing.id : null;
+  document.getElementById("brandEventTitle").textContent = existing
+    ? "Edit marketing event"
+    : "Add marketing event";
+  document.getElementById("brandEventLead").textContent = existing
+    ? "Change the type, name, date, or who is on this event."
+    : "A talk, podcast, or other moment to mark on the timeline.";
+  document.getElementById("brandEventSubmit").textContent = existing ? "Save" : "Add event";
+  const typeId = existing?.type || "conference";
+  brandSetEventType(typeId);
+  const name = document.getElementById("brandEventName");
+  name.value = existing?.name || "";
+  document.getElementById("brandEventDate").value = existing
+    ? brandEventDateValue(existing)
+    : brandTodayValue();
+  const who = document.getElementById("brandEventWho");
+  if (existing && [...who.options].some((option) => option.value === existing.who)) {
+    who.value = existing.who;
+  }
+  document.getElementById("brandEventLink").value = existing?.link || "";
+  brandEventError("");
+  document.getElementById("brandEventOverlay").hidden = false;
+  name.focus();
+  if (existing) name.select();
+}
+
+function brandCloseEventDialog() {
+  const overlay = document.getElementById("brandEventOverlay");
+  if (overlay) overlay.hidden = true;
+}
+
+function brandSubmitEvent(event) {
+  event.preventDefault();
+  const name = document.getElementById("brandEventName").value.trim();
+  const date = document.getElementById("brandEventDate").value;
+  const who = document.getElementById("brandEventWho").value;
+  const type = document.querySelector("#brandEventTypes button.is-active")?.dataset.eventType || "conference";
+  if (!name) {
+    brandEventError("Enter the event name.");
+    document.getElementById("brandEventName").focus();
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    brandEventError("Choose a date.");
+    document.getElementById("brandEventDate").focus();
+    return;
+  }
+  const link = brandNormalizeLink(document.getElementById("brandEventLink").value);
+  if (link == null) {
+    brandEventError("Enter a valid link, or leave it blank.");
+    document.getElementById("brandEventLink").focus();
+    return;
+  }
+  const editing = brandEventEditingId
+    ? BRAND_EXAMPLE.events.find((item) => item.id === brandEventEditingId)
+    : null;
+  let savedId;
+  if (editing) {
+    delete editing.day;
+    editing.date = date;
+    editing.type = type;
+    editing.mark = brandEventTypeMeta(type).mark;
+    editing.name = name;
+    editing.who = who;
+    editing.link = link;
+    if (!editing.added) editing.edited = true;
+    savedId = editing.id;
+  } else {
+    savedId = `event-${Date.now()}`;
+    BRAND_EXAMPLE.events.push({
+      id: savedId,
+      date,
+      type,
+      mark: brandEventTypeMeta(type).mark,
+      name,
+      who,
+      link,
+      added: true,
+      linkedin: null,
+      x: null,
+      search: null,
+      leads: null,
+    });
+  }
+  brandEventEditingId = null;
+  brandSaveAddedEvents();
+  if (brandUi.eventType !== "all" && brandUi.eventType !== type) brandUi.eventType = "all";
+  brandCloseEventDialog();
+  brandPaint();
+  const row = document.querySelector(`[data-event-id="${savedId}"]`);
+  if (row) row.classList.add("is-new");
+  document.getElementById("brandEventsCard")?.scrollIntoView({ block: "nearest" });
+  row?.querySelector(".brand-event-name")?.focus();
+}
+
+function renderBrand() {
+  if (!brandEventsLoaded) {
+    brandLoadAddedEvents();
+    brandEventsLoaded = true;
+  }
+  const view = document.getElementById("view-brand");
+  if (!view.querySelector(".brand-page")) {
+    view.replaceChildren(brandBuildPage());
+    brandBindPage();
+  }
+  brandPaint();
 }
 
 function renderHistory() {
@@ -7195,21 +9226,6 @@ function renderTasksPipelineWeekFocusRow(periodStart, periodEnd, span) {
   return row.childElementCount ? row : null;
 }
 
-function appendTasksPipelineWeekBand(container, periodStart, periodEnd, span) {
-  if (!container || tasksPipelineState.selectedWeekStart == null) return;
-  const { start, end } = isoWeekRange(tasksPipelineState.selectedWeekStart);
-  const visibleStart = Math.max(start, periodStart);
-  const visibleEnd = Math.min(end, periodEnd);
-  if (visibleEnd <= visibleStart) return;
-
-  const el = document.createElement("div");
-  el.className = "tasks-pipeline-week-band";
-  el.setAttribute("aria-hidden", "true");
-  el.style.left = `${((visibleStart - periodStart) / span) * 100}%`;
-  el.style.width = `${((visibleEnd - visibleStart) / span) * 100}%`;
-  container.appendChild(el);
-}
-
 function truncateTaskPipelineLabel(text) {
   const value = (text || "").trim();
   if (value.length <= TASKS_PIPELINE_LABEL_MAX) return value;
@@ -7343,7 +9359,7 @@ function comparePipelineStackOrder(a, b) {
   return compareTasksByDue(pipelineItemDueFields(a), pipelineItemDueFields(b));
 }
 
-/** Share a row whenever two bubbles do not overlap, so the eye can follow the calendar. */
+/** Share a row whenever two bubbles do not overlap, so the eye can follow the week. */
 function packIntervalsEfficient(intervals) {
   const rowEnds = [];
   for (const item of intervals) {
@@ -7640,7 +9656,6 @@ function renderTasksPipeline(entries) {
     span,
     "is-grid"
   );
-  appendTasksPipelineWeekBand(tasksPipelineRowsEl, periodStart, periodEnd, span);
   const rowCount = Math.max(
     assignTaskPipelineRows(visibleEntries, span, contentWidth),
     1
