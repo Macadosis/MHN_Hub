@@ -961,6 +961,25 @@
     </div>
   </div>
 
+  <!-- Leave Committed: reset the implementation schedule -->
+  <div class="modal-overlay" id="leaveCommitOverlay" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="leaveCommitTitle">
+      <div class="modal-header">
+        <h2 id="leaveCommitTitle">Move deal</h2>
+        <button class="icon-btn" id="leaveCommitCloseBtn" aria-label="Close">&times;</button>
+      </div>
+      <p class="modal-lead" id="leaveCommitLead">
+        Are you sure you want to move this deal? The implementation schedule will be reset.
+      </p>
+      <div class="modal-actions">
+        <div class="modal-actions-right">
+          <button type="button" class="btn btn-ghost" id="leaveCommitCancelBtn">No, go back</button>
+          <button type="button" class="btn btn-primary" id="leaveCommitConfirmBtn">Yes, move</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Pause / unpause deal confirmation -->
   <div class="modal-overlay" id="pauseOverlay" hidden>
     <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
@@ -1212,6 +1231,6 @@
   <script src="config.js"></script>
   <script src="db.js?v=contract-tab"></script>
   <script src="auth.js"></script>
-  <script src="app.js?v=current-status"></script>
+  <script src="app.js?v=leave-commit"></script>
 </body>
 </html>

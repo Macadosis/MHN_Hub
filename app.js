@@ -135,6 +135,11 @@ let pendingDeleteNoteId = null;
 let pendingDeleteTaskId = null;
 
 const commitOverlay = document.getElementById("commitOverlay");
+const leaveCommitOverlay = document.getElementById("leaveCommitOverlay");
+const leaveCommitTitle = document.getElementById("leaveCommitTitle");
+const leaveCommitLead = document.getElementById("leaveCommitLead");
+const leaveCommitConfirmBtn = document.getElementById("leaveCommitConfirmBtn");
+let pendingLeaveCommit = null;
 const commitForm = document.getElementById("commitForm");
 const commitDealName = document.getElementById("commitDealName");
 const implementationFields = document.getElementById("implementationFields");
@@ -4854,7 +4859,9 @@ function syncPauseConfirmUi(deal) {
   const pausing = pauseConfirmAction === "pause";
   pauseTitle.textContent = pausing ? "Pause deal" : "Unpause deal";
   pauseLead.textContent = pausing
-    ? `Are you sure you want to pause this deal${name}? It will stay in Prospects until you unpause it.`
+    ? deal?.stage === "committed"
+      ? `Are you sure you want to pause this deal${name}? It will move to Prospects and the implementation schedule will be reset.`
+      : `Are you sure you want to pause this deal${name}? It will stay in Prospects until you unpause it.`
     : `Are you sure you want to unpause this deal${name}? It will return to the active Prospects list.`;
   pauseConfirmBtn.textContent = pausing ? "Yes, pause" : "Yes, unpause";
 }
@@ -4884,11 +4891,13 @@ function confirmPauseAction() {
 function pauseDeal(deal) {
   if (!deal || deal.stage === "dismissed") return;
   const now = Date.now();
+  const leavingCommitted = deal.stage === "committed";
   deal.pausedAt = now;
   if (deal.stage !== "prospects") {
     deal.boardOrder = nextBoardOrder("prospects");
     deal.stage = "prospects";
   }
+  if (leavingCommitted) clearImplementationSchedule(deal);
   appendActivityNote(deal, makePauseActivityNote(true, now, stampCurrentUser(deal.owner)));
   saveDeals(deal.id);
   render();
@@ -7112,15 +7121,12 @@ function commitDragDrop(clientX, clientY) {
   const nextId = ordered[oldIndex + 1]?.id || null;
   if (deal.stage === target.stage && target.insertBeforeId === nextId) return;
 
-  moveDealToStage(deal, target.stage, target.insertBeforeId);
-  if (
-    isDealPinned(deal) &&
-    countPinnedInStage(deal.stage, { excludeId: deal.id }) >= MAX_PINNED_PER_STAGE
-  ) {
-    delete deal.pinnedAt;
+  if (deal.stage === "committed" && (target.stage === "interested" || target.stage === "prospects")) {
+    openLeaveCommitModal(deal, target.stage, target.insertBeforeId);
+    return;
   }
-  saveDeals(getStageDeals(target.stage).map((d) => d.id));
-  render();
+
+  applyStageMove(deal, target.stage, target.insertBeforeId);
 }
 
 function attachCardPointerDrag(card, deal) {
@@ -7201,6 +7207,54 @@ document.addEventListener("pointercancel", (e) => {
 
 function hasImplementationSchedule(deal) {
   return Boolean(deal?.committedAt) && Number(deal?.implementationDays) > 0;
+}
+
+function clearImplementationSchedule(deal) {
+  if (!deal) return;
+  delete deal.committedAt;
+  delete deal.implementationDays;
+}
+
+function applyStageMove(deal, targetStage, insertBeforeId) {
+  moveDealToStage(deal, targetStage, insertBeforeId);
+  if (
+    isDealPinned(deal) &&
+    countPinnedInStage(deal.stage, { excludeId: deal.id }) >= MAX_PINNED_PER_STAGE
+  ) {
+    delete deal.pinnedAt;
+  }
+  saveDeals(getStageDeals(targetStage).map((d) => d.id));
+  render();
+}
+
+function openLeaveCommitModal(deal, targetStage, insertBeforeId) {
+  pendingLeaveCommit = {
+    dealId: deal.id,
+    targetStage,
+    insertBeforeId: insertBeforeId || null,
+  };
+  const name = deal.company ? ` “${deal.company}”` : "";
+  const destination = stageLabel(targetStage);
+  leaveCommitTitle.textContent = `Move to ${destination}`;
+  leaveCommitLead.textContent = `Are you sure you want to move this deal${name} to ${destination}? The implementation schedule will be reset.`;
+  leaveCommitConfirmBtn.textContent = "Yes, move";
+  leaveCommitOverlay.hidden = false;
+}
+
+function closeLeaveCommitModal() {
+  leaveCommitOverlay.hidden = true;
+  pendingLeaveCommit = null;
+}
+
+function confirmLeaveCommit() {
+  if (!pendingLeaveCommit) return;
+  const { dealId, targetStage, insertBeforeId } = pendingLeaveCommit;
+  const deal = deals.find((d) => d.id === dealId);
+  closeLeaveCommitModal();
+  if (!deal || deal.stage !== "committed") return;
+  if (targetStage !== "interested" && targetStage !== "prospects") return;
+  clearImplementationSchedule(deal);
+  applyStageMove(deal, targetStage, insertBeforeId);
 }
 
 function syncAttachedFileButton(btn, {
@@ -10680,6 +10734,13 @@ dismissOverlay.addEventListener("click", (e) => {
   if (e.target === dismissOverlay) closeDismissModal();
 });
 
+leaveCommitConfirmBtn.addEventListener("click", confirmLeaveCommit);
+document.getElementById("leaveCommitCancelBtn").addEventListener("click", closeLeaveCommitModal);
+document.getElementById("leaveCommitCloseBtn").addEventListener("click", closeLeaveCommitModal);
+leaveCommitOverlay.addEventListener("click", (e) => {
+  if (e.target === leaveCommitOverlay) closeLeaveCommitModal();
+});
+
 pauseConfirmBtn.addEventListener("click", confirmPauseAction);
 document.getElementById("pauseCancelBtn").addEventListener("click", closePauseModal);
 document.getElementById("pauseCloseBtn").addEventListener("click", closePauseModal);
@@ -10721,6 +10782,7 @@ document.addEventListener("keydown", (e) => {
   else if (deleteTaskOverlay && !deleteTaskOverlay.hidden) closeDeleteTaskModal();
   else if (deleteNoteOverlay && !deleteNoteOverlay.hidden) closeDeleteNoteModal();
   else if (!pendingDraftOverlay.hidden) closePendingDraftModal();
+  else if (leaveCommitOverlay && !leaveCommitOverlay.hidden) closeLeaveCommitModal();
   else if (!pauseOverlay.hidden) closePauseModal();
   else if (!dismissOverlay.hidden) closeDismissModal();
   else if (!commitOverlay.hidden) closeCommitModal();
