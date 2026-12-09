@@ -6079,10 +6079,9 @@ function renderDashCountCard({ modifier, stageId, title, metric, totalCards }) {
 
 /* Outreach chart.
    Touched = earliest completed task (not the automatic "Deal card created" note).
-   Reached Committed = ever in Committed or Paid, a commit stamp or note, or a saved schedule.
-   Reached Committed implies Reached Interested.
-   Cohort bars group deals by the month of that first completion and show how far those
-   same deals have got. Cumulative lines use the first move date. */
+   Bars use the deal's current column. A move back changes the segment.
+   Cohort month = month of that first completion.
+   Cumulative places each deal in the month it entered its current column. */
 
 let trendBucketMode = "cohort";
 
@@ -6136,73 +6135,58 @@ function minOrNull(list) {
   return nums.length ? Math.min(...nums) : null;
 }
 
-function hasSchedule(deal) {
-  return Number(deal?.implementationDays) > 0;
-}
-
-function dealReachedCommitted(deal) {
-  return deal.stage === "committed"
-    || deal.stage === "paid"
-    || positiveTimestamp(deal.committedEnteredAt) != null
-    || hasSchedule(deal)
-    || stageNoteTimes(deal, "committed").length > 0;
-}
-
-function dealReachedInterested(deal) {
-  return dealReachedCommitted(deal)
-    || deal.stage === "interested"
-    || positiveTimestamp(deal.interestedAt) != null
-    || stageNoteTimes(deal, "interested").length > 0;
-}
-
-function dealIsLost(deal) {
-  return deal.stage === "dismissed"
-    || deal.stage === "failed"
-    || positiveTimestamp(deal.dismissedAt) != null;
-}
-
-function firstCommittedAt(deal) {
-  const at = minOrNull([
-    positiveTimestamp(deal.committedEnteredAt),
-    ...stageNoteTimes(deal, "committed"),
-  ]);
-  if (at != null) return at;
-  if (deal.stage === "committed" || deal.stage === "paid" || hasSchedule(deal)) {
-    return positiveTimestamp(deal.committedAt);
+function outreachSegment(deal) {
+  if (deal.stage === "dismissed" || deal.stage === "failed" || positiveTimestamp(deal.dismissedAt) != null) {
+    return "lost";
   }
-  return null;
+  if (deal.stage === "committed" || deal.stage === "paid") return "committed";
+  if (deal.stage === "interested") return "interestedOnly";
+  return "open";
 }
 
-function firstInterestedAt(deal) {
-  const at = minOrNull([
-    positiveTimestamp(deal.interestedAt),
-    ...stageNoteTimes(deal, "interested"),
-  ]);
-  if (at != null) return at;
-  return dealReachedCommitted(deal) ? firstCommittedAt(deal) : null;
+/** Once committed, and not in Committed or Paid now. Informational only. */
+function droppedFromCommitted(deal) {
+  const once = positiveTimestamp(deal.committedEnteredAt) != null
+    || stageNoteTimes(deal, "committed").length > 0;
+  return once && deal.stage !== "committed" && deal.stage !== "paid";
+}
+
+/** Month the deal first entered its current column. Missing date → first touch. */
+function statusEnteredAt(deal, segment, touchedAt) {
+  let times = [];
+  if (segment === "committed") {
+    times = [
+      positiveTimestamp(deal.committedEnteredAt),
+      ...stageNoteTimes(deal, "committed"),
+      ...stageNoteTimes(deal, "paid"),
+    ];
+  } else if (segment === "interestedOnly") {
+    times = [
+      positiveTimestamp(deal.interestedAt),
+      ...stageNoteTimes(deal, "interested"),
+    ];
+  } else if (segment === "lost") {
+    times = [
+      positiveTimestamp(deal.dismissedAt),
+      ...stageNoteTimes(deal, "dismissed"),
+      ...stageNoteTimes(deal, "failed"),
+    ];
+  } else {
+    times = stageNoteTimes(deal, deal.stage);
+  }
+  return minOrNull(times) ?? touchedAt;
 }
 
 function describeOutreachDeal(deal) {
   const touchedAt = firstTouchAt(deal);
-  const reachedCommitted = dealReachedCommitted(deal);
-  const reachedInterested = dealReachedInterested(deal);
-  const committedAt = firstCommittedAt(deal);
-  const interestedAt = firstInterestedAt(deal);
-  let segment = "open";
-  if (reachedCommitted) segment = "committed";
-  else if (reachedInterested) segment = "interestedOnly";
-  else if (dealIsLost(deal)) segment = "lost";
+  const segment = outreachSegment(deal);
+  const statusAt = touchedAt == null ? null : statusEnteredAt(deal, segment, touchedAt);
   return {
     touchedAt,
     touchedMonth: touchedAt == null ? null : monthIndex(new Date(touchedAt)),
-    reachedCommitted,
-    reachedInterested,
-    committedAt,
-    interestedAt,
-    committedMonth: committedAt == null ? null : monthIndex(new Date(committedAt)),
-    interestedMonth: interestedAt == null ? null : monthIndex(new Date(interestedAt)),
-    lost: dealIsLost(deal),
+    statusMonth: statusAt == null ? null : monthIndex(new Date(statusAt)),
     segment,
+    dropped: droppedFromCommitted(deal),
   };
 }
 
@@ -6216,6 +6200,7 @@ function blankOutreachMonth(start) {
     lost: 0,
     rateCommitted: 0,
     rateInterested: 0,
+    dropped: 0,
   };
 }
 
@@ -6225,6 +6210,7 @@ function cohortMonth(rows, index) {
     if (row.touchedMonth !== index) continue;
     month.touched += 1;
     month[row.segment] += 1;
+    if (row.dropped) month.dropped += 1;
   }
   month.rateCommitted = month.committed;
   month.rateInterested = month.committed + month.interestedOnly;
@@ -6234,27 +6220,26 @@ function cohortMonth(rows, index) {
 function cumulativeMonth(rows, index) {
   const month = blankOutreachMonth(dateFromMonthIndex(index));
   for (const row of rows) {
-    const committedBy = row.reachedCommitted && row.committedMonth != null && row.committedMonth <= index;
-    const interestedBy = row.reachedInterested && row.interestedMonth != null && row.interestedMonth <= index;
-    if (committedBy) month.rateCommitted += 1;
-    if (interestedBy) month.rateInterested += 1;
-    if (row.touchedMonth > index) continue;
+    if (row.statusMonth == null || row.statusMonth > index) continue;
     month.touched += 1;
-    if (committedBy) month.committed += 1;
-    else if (interestedBy) month.interestedOnly += 1;
-    else if (row.lost) month.lost += 1;
-    else month.open += 1;
+    month[row.segment] += 1;
   }
+  month.rateCommitted = month.committed;
+  month.rateInterested = month.committed + month.interestedOnly;
   return month;
 }
 
 function buildOutreachMonths(rows) {
   if (!rows.length) return [];
-  const first = Math.min(...rows.map((row) => row.touchedMonth));
-  const last = Math.max(monthIndex(startOfMonth(new Date())), ...rows.map((row) => row.touchedMonth));
+  const now = monthIndex(startOfMonth(new Date()));
+  const touchMonths = rows.map((row) => row.touchedMonth);
+  const statusMonths = rows.map((row) => row.statusMonth).filter((index) => index != null);
+  const cumulative = trendBucketMode === "cumulative";
+  const first = Math.min(...(cumulative ? [...touchMonths, ...statusMonths] : touchMonths));
+  const last = Math.max(now, ...(cumulative ? [...touchMonths, ...statusMonths] : touchMonths));
   const months = [];
   for (let index = first; index <= last; index += 1) {
-    months.push(trendBucketMode === "cumulative" ? cumulativeMonth(rows, index) : cohortMonth(rows, index));
+    months.push(cumulative ? cumulativeMonth(rows, index) : cohortMonth(rows, index));
   }
   return months;
 }
@@ -6262,14 +6247,15 @@ function buildOutreachMonths(rows) {
 function getOutreachSnapshot() {
   const population = getDashboardDeals();
   const rows = population.map(describeOutreachDeal).filter((row) => row.touchedAt != null);
+  const committed = rows.filter((row) => row.segment === "committed").length;
+  const interestedOnly = rows.filter((row) => row.segment === "interestedOnly").length;
   return {
     months: buildOutreachMonths(rows),
     mode: trendBucketMode,
-    undatedInterested: rows.filter((row) => row.reachedInterested && row.interestedAt == null).length,
     kpis: {
       touched: rows.length,
-      interested: rows.filter((row) => row.reachedInterested).length,
-      committed: rows.filter((row) => row.reachedCommitted).length,
+      interested: interestedOnly + committed,
+      committed,
       totalCards: population.length,
     },
   };
@@ -6298,45 +6284,18 @@ function formatTrendMonth(date, { withYear }) {
   return `${month} ’${year}`;
 }
 
-function maturingSentence(months) {
-  const count = Math.min(2, months.length);
-  if (!count) return "";
-  const tail = months.slice(-count);
-  const label = tail
-    .map((month, index) => formatTrendMonth(month.start, {
-      withYear: month.start.getMonth() === 0
-        || (index > 0 && month.start.getFullYear() !== tail[0].start.getFullYear()),
-    }))
-    .join("–");
-  const verb = count === 1 ? "cohort has" : "cohorts have";
-  return `${label} ${verb} had little time to convert. `;
+const OUTREACH_FOOTNOTE = "Bars show where each month's touched deals stand today. Deals moved back from a column are counted by their current column.";
+
+function renderCohortFootnote() {
+  return dashEl("p", "dash-note", OUTREACH_FOOTNOTE);
 }
 
-function dashStrong(text) {
-  const el = document.createElement("strong");
-  el.textContent = text;
-  return el;
-}
-
-function renderCohortFootnote(months) {
-  const note = dashEl("p", "dash-note");
-  note.append(
-    "Cohort = deals whose first task was completed in that month; colours show how far those same deals have got so far. A deal that reached Committed counts as having reached Interested. Paid counts as Committed. Deals that reached Interested or Committed and were later dismissed or failed stay in their Interested/Committed segment. ",
-    dashStrong("Open"),
-    " = touched, never reached Interested, still in a working column (incl. paused). ",
-    dashStrong("Lost"),
-    ` = touched, never reached Interested, now dismissed or in Failed. ${maturingSentence(months)}Cumulative (toggle) = running totals by calendar month, using the actual move dates.`
+function renderCumulativeFootnote() {
+  return dashEl(
+    "p",
+    "dash-note",
+    `${OUTREACH_FOOTNOTE} Cumulative places each deal in the month it entered its current column and keeps it in the running total. A missing date uses the first-touch month.`
   );
-  return note;
-}
-
-function renderCumulativeFootnote(undatedInterested) {
-  let text = "Cumulative = running totals by calendar month. Touched is counted by first-touch date; Interested and Committed by the first move into that column. Rates = reached to date ÷ touched to date.";
-  if (undatedInterested > 0) {
-    const noun = undatedInterested === 1 ? "deal has" : "deals have";
-    text += ` ${undatedInterested} interested ${noun} no move date, so cumulative Interested leaves them out.`;
-  }
-  return dashEl("p", "dash-note", text);
 }
 
 function renderDashTrendCard() {
@@ -6382,8 +6341,8 @@ function renderDashTrendCard() {
   chart.append(dashEl("div", "dash-trend-canvas"));
   card.append(chart);
   card.append(snapshot.mode === "cumulative"
-    ? renderCumulativeFootnote(snapshot.undatedInterested)
-    : renderCohortFootnote(snapshot.months));
+    ? renderCumulativeFootnote()
+    : renderCohortFootnote());
   return card;
 }
 
@@ -6392,11 +6351,11 @@ function renderOutreachLegend() {
   legend.setAttribute("aria-label", "How to read the chart");
   const items = [
     { swatch: "is-square is-open", text: "Open · still active, no outcome yet" },
-    { swatch: "is-square is-lost", text: "Lost · dismissed / failed, never interested" },
+    { swatch: "is-square is-lost", text: "Lost · dismissed or failed" },
     { swatch: "is-square is-interested", text: "Interested, not committed" },
-    { swatch: "is-square is-committed", text: "Reached Committed" },
+    { swatch: "is-square is-committed", text: "Committed" },
     { swatch: "is-commit-line", text: "Commit rate (committed ÷ touched)", tone: "is-commit" },
-    { swatch: "is-interest-line", text: "Interest rate (reached interested ÷ touched)", tone: "is-interest" },
+    { swatch: "is-interest-line", text: "Interest rate (interested or committed ÷ touched)", tone: "is-interest" },
   ];
   for (const item of items) {
     const li = dashEl("li", `dash-legend-item${item.tone ? ` ${item.tone}` : ""}`);
@@ -6824,14 +6783,10 @@ function renderDashTrendChart(canvas, snapshot) {
     const cohort = mode !== "cumulative";
     const titleText = `${formatMonthYear(month.start)} · ${cohort ? "touched cohort" : "cumulative to date"}`;
     tip.append(dashEl("div", "dash-trend-tip-title", titleText));
-    const committed = cohort ? month.committed : month.rateCommitted;
-    const interestedOnly = cohort
-      ? month.interestedOnly
-      : Math.max(0, month.rateInterested - month.rateCommitted);
     const rows = [
       ["", `Touched ${month.touched}`],
-      ["is-committed", `Reached Committed ${committed}`],
-      ["is-interested", `Interested, not committed ${interestedOnly}`],
+      ["is-committed", `Committed ${month.committed}`],
+      ["is-interested", `Interested, not committed ${month.interestedOnly}`],
       ["is-open", `Open ${month.open}`],
       ["is-lost", `Lost ${month.lost}`],
     ];
@@ -6855,6 +6810,9 @@ function renderDashTrendChart(canvas, snapshot) {
       `Interested → Committed ${formatRateText(month.rateCommitted, month.rateInterested)}`
     );
     tip.append(commitLine, interestLine, flowLine);
+    if (cohort && month.dropped > 0) {
+      tip.append(dashEl("div", "dash-trend-tip-rate is-flow", `Dropped from Committed: ${month.dropped}`));
+    }
     tip.hidden = false;
     const tipW = tip.offsetWidth;
     const tipH = tip.offsetHeight;
@@ -6903,22 +6861,22 @@ function renderDashKpiColumn() {
       label: "Commit rate · headline",
       value: formatKpiPct(kpis.committed, kpis.touched),
       sub: kpis.touched
-        ? `${kpis.committed} of ${kpis.touched} touched ${touchedWord} reached Committed`
+        ? `${kpis.committed} of ${kpis.touched} touched ${touchedWord} are Committed`
         : "No touched deals yet",
     }),
     renderDashKpiTile({
       label: "Interest rate",
       value: formatKpiPct(kpis.interested, kpis.touched),
       sub: kpis.touched
-        ? `${kpis.interested} of ${kpis.touched} touched reached Interested (incl. committed)`
+        ? `${kpis.interested} of ${kpis.touched} touched are Interested or Committed`
         : "No touched deals yet",
     }),
     renderDashKpiTile({
       label: "Interested → Committed",
       value: formatKpiPct(kpis.committed, kpis.interested),
       sub: kpis.interested
-        ? `${kpis.committed} of ${kpis.interested} interested ${interestedWord} went on to commit`
-        : "No touched deal has reached Interested",
+        ? `${kpis.committed} of ${kpis.interested} interested ${interestedWord} are Committed`
+        : "No touched deal is Interested or Committed",
     }),
     renderDashKpiTile({
       label: "Touched, all time",
