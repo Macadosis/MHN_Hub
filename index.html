@@ -961,6 +961,24 @@
     </div>
   </div>
 
+  <!-- Prospect must be touched before Interested or Committed -->
+  <div class="modal-overlay" id="needsTouchOverlay" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="needsTouchTitle">
+      <div class="modal-header">
+        <h2 id="needsTouchTitle">Complete a task first</h2>
+        <button class="icon-btn" id="needsTouchCloseBtn" aria-label="Close">&times;</button>
+      </div>
+      <p class="modal-lead" id="needsTouchLead">
+        This prospect has no completed task. Complete a task before moving it on.
+      </p>
+      <div class="modal-actions">
+        <div class="modal-actions-right">
+          <button type="button" class="btn btn-primary" id="needsTouchOkBtn">OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Leave Committed: reset the implementation schedule -->
   <div class="modal-overlay" id="leaveCommitOverlay" hidden>
     <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="leaveCommitTitle">
@@ -1231,6 +1249,6 @@
   <script src="config.js"></script>
   <script src="db.js?v=contract-tab"></script>
   <script src="auth.js"></script>
-  <script src="app.js?v=leave-commit"></script>
+  <script src="app.js?v=touch-first"></script>
 </body>
 </html>

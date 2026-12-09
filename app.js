@@ -135,6 +135,8 @@ let pendingDeleteNoteId = null;
 let pendingDeleteTaskId = null;
 
 const commitOverlay = document.getElementById("commitOverlay");
+const needsTouchOverlay = document.getElementById("needsTouchOverlay");
+const needsTouchLead = document.getElementById("needsTouchLead");
 const leaveCommitOverlay = document.getElementById("leaveCommitOverlay");
 const leaveCommitTitle = document.getElementById("leaveCommitTitle");
 const leaveCommitLead = document.getElementById("leaveCommitLead");
@@ -7107,6 +7109,11 @@ function commitDragDrop(clientX, clientY) {
   const target = dragState.dropTarget || getDropTargetAt(clientX, clientY);
   if (!target?.stage) return;
 
+  if (prospectNeedsTouch(deal, target.stage)) {
+    openNeedsTouchModal(deal, target.stage);
+    return;
+  }
+
   if (
     target.stage === "committed" &&
     deal.stage !== "committed" &&
@@ -7207,6 +7214,23 @@ document.addEventListener("pointercancel", (e) => {
 
 function hasImplementationSchedule(deal) {
   return Boolean(deal?.committedAt) && Number(deal?.implementationDays) > 0;
+}
+
+function prospectNeedsTouch(deal, targetStage) {
+  return deal?.stage === "prospects"
+    && (targetStage === "interested" || targetStage === "committed")
+    && !isDealTouched(deal);
+}
+
+function openNeedsTouchModal(deal, targetStage) {
+  const name = deal?.company ? ` “${deal.company}”` : "";
+  const destination = stageLabel(targetStage);
+  needsTouchLead.textContent = `This deal${name} has no completed task. Complete a task before moving it to ${destination}. A prospect has to be touched first.`;
+  needsTouchOverlay.hidden = false;
+}
+
+function closeNeedsTouchModal() {
+  needsTouchOverlay.hidden = true;
 }
 
 function clearImplementationSchedule(deal) {
@@ -10734,6 +10758,12 @@ dismissOverlay.addEventListener("click", (e) => {
   if (e.target === dismissOverlay) closeDismissModal();
 });
 
+document.getElementById("needsTouchOkBtn").addEventListener("click", closeNeedsTouchModal);
+document.getElementById("needsTouchCloseBtn").addEventListener("click", closeNeedsTouchModal);
+needsTouchOverlay.addEventListener("click", (e) => {
+  if (e.target === needsTouchOverlay) closeNeedsTouchModal();
+});
+
 leaveCommitConfirmBtn.addEventListener("click", confirmLeaveCommit);
 document.getElementById("leaveCommitCancelBtn").addEventListener("click", closeLeaveCommitModal);
 document.getElementById("leaveCommitCloseBtn").addEventListener("click", closeLeaveCommitModal);
@@ -10782,6 +10812,7 @@ document.addEventListener("keydown", (e) => {
   else if (deleteTaskOverlay && !deleteTaskOverlay.hidden) closeDeleteTaskModal();
   else if (deleteNoteOverlay && !deleteNoteOverlay.hidden) closeDeleteNoteModal();
   else if (!pendingDraftOverlay.hidden) closePendingDraftModal();
+  else if (needsTouchOverlay && !needsTouchOverlay.hidden) closeNeedsTouchModal();
   else if (leaveCommitOverlay && !leaveCommitOverlay.hidden) closeLeaveCommitModal();
   else if (!pauseOverlay.hidden) closePauseModal();
   else if (!dismissOverlay.hidden) closeDismissModal();
