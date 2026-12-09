@@ -423,7 +423,7 @@ async function handleNameSubmit(e) {
     return;
   }
 
-  const nextName = nameInput.value.trim();
+  const nextName = toTitleCase(nameInput.value);
   if (!nextName) {
     setNameMessage("Please enter your name.");
     nameInput.focus();
@@ -1704,6 +1704,17 @@ function formatShortDate(timestamp) {
   });
 }
 
+function isTitleLetter(ch) {
+  if (!ch) return false;
+  // Case mapping catches Ž, Š, Ą and the rest even when a Unicode class does not.
+  if (ch.toLowerCase() !== ch.toUpperCase()) return true;
+  try {
+    return /\p{L}/u.test(ch);
+  } catch {
+    return false;
+  }
+}
+
 function toTitleCase(value) {
   return String(value || "")
     .trim()
@@ -1715,21 +1726,21 @@ function toTitleCase(value) {
 
 function titleCasePart(part) {
   if (!part) return part;
-  // \W is ASCII-only, so letters like Ž were treated as punctuation and the
-  // following letter (A in Žalgiris) was capitalized as the "first" letter.
-  const match = part.match(/^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}]*)$/u);
-  if (!match) return part;
-  const [, lead, core, trail] = match;
-  if (!core) return part;
+  const chars = [...part];
+  const first = chars.findIndex(isTitleLetter);
+  if (first < 0) return part;
 
-  const letters = core.replace(/[^\p{L}]/gu, "");
+  const letters = chars.filter(isTitleLetter);
   const keepAbbreviation =
-    letters.length >= 2 && letters === letters.toUpperCase();
-  const chars = [...core];
-  const cased = keepAbbreviation
-    ? core
-    : chars[0].toUpperCase() + chars.slice(1).join("").toLowerCase();
-  return `${lead}${cased}${trail}`;
+    letters.length >= 2 && letters.every((ch) => ch === ch.toLocaleUpperCase("lt"));
+  if (keepAbbreviation) return part;
+
+  return chars
+    .map((ch, index) => {
+      if (index < first || !isTitleLetter(ch)) return ch;
+      return index === first ? ch.toLocaleUpperCase("lt") : ch.toLocaleLowerCase("lt");
+    })
+    .join("");
 }
 
 function startOfMonth(date) {
@@ -12189,7 +12200,7 @@ function saveKnowledgeOwnerForm(form) {
   const people = [];
   const rows = [...form.querySelectorAll(".knowledge-owner-form-person")];
   for (const row of rows) {
-    const name = row.querySelector("[data-owner-input='name']")?.value.trim() || "";
+    const name = toTitleCase(row.querySelector("[data-owner-input='name']")?.value || "");
     const urlRaw = row.querySelector("[data-owner-input='url']")?.value.trim() || "";
     if (!name && !urlRaw) continue;
     if (!name) {
