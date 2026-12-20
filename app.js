@@ -6294,6 +6294,7 @@ function getOutreachSnapshot() {
 /* Click-to-drill-down for the outreach chart and KPI tiles.
    Uses the same touched / current-column buckets as the bars. */
 let dashDrill = null;
+let dashTrendTipLock = false;
 
 const DASH_DRILL_STAGES = [
   { id: "all", label: "All" },
@@ -7155,6 +7156,7 @@ function renderDashTrendChart(canvas, snapshot) {
   };
 
   const showTip = (month, index, hit, segment = null) => {
+    if (dashTrendTipLock) return;
     svg.querySelectorAll(".dash-trend-hit.is-active").forEach((el) => el.classList.remove("is-active"));
     svg.querySelectorAll(".dash-trend-seg-hit.is-active").forEach((el) => el.classList.remove("is-active"));
     const monthHit = svg.querySelector(`.dash-trend-hit[data-index="${index}"]`);
@@ -7237,6 +7239,7 @@ function renderDashTrendChart(canvas, snapshot) {
       showTip(month, index, hit);
     });
     hit.addEventListener("click", () => {
+      dashTrendTipLock = true;
       hideTip();
       openDashDrillMonth(month, "all");
     });
@@ -7252,12 +7255,14 @@ function renderDashTrendChart(canvas, snapshot) {
     });
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
+      dashTrendTipLock = true;
       hideTip();
       openDashDrillMonth(month, segment);
     });
   });
   svg.addEventListener("pointerleave", (event) => {
     if (event.pointerType === "touch") return;
+    dashTrendTipLock = false;
     hideTip();
   });
   canvas.closest(".dash-trend")?.addEventListener("scroll", hideTip, { passive: true });
@@ -7320,7 +7325,10 @@ function renderDashKpiTile({ modifier, label, value, sub, drillKpi = null }) {
     cue.setAttribute("aria-hidden", "true");
     head.append(dashEl("h2", "dash-label", label), cue);
     card.append(head);
-    const activate = () => openDashDrillKpi(drillKpi);
+    const activate = () => {
+      dashTrendTipLock = true;
+      openDashDrillKpi(drillKpi);
+    };
     card.addEventListener("click", activate);
     card.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
