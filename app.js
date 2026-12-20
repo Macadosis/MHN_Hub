@@ -5935,6 +5935,7 @@ function renderDashboard() {
   const totalCards = stats.activeCount + stats.dismissed.count;
 
   if (!totalCards) {
+    dashDrill = null;
     const narrowed = hasActiveFilters() || searchQuery;
     dashboardBodyEl.appendChild(
       dashEl(
@@ -5947,6 +5948,8 @@ function renderDashboard() {
     );
     return;
   }
+
+  syncDashDrill(getOutreachSnapshot());
 
   const stack = dashEl("div", "dashboard-stack");
   const grid = dashEl("div", "dashboard-grid");
@@ -5970,7 +5973,10 @@ function renderDashboard() {
   grid.append(renderDashActiveCard(stats), side);
   const upper = dashEl("div", "dashboard-upper");
   upper.append(renderDashTrendCard(), renderDashKpiColumn());
-  stack.append(upper, grid);
+  stack.append(upper);
+  const drillPanel = renderDashDrillPanel();
+  if (drillPanel) stack.append(drillPanel);
+  stack.append(grid);
   dashboardBodyEl.appendChild(stack);
   layoutDashTrend();
 }
@@ -6204,6 +6210,7 @@ function describeOutreachDeal(deal) {
   const segment = outreachSegment(deal);
   const statusAt = touchedAt == null ? null : statusEnteredAt(deal, segment, touchedAt);
   return {
+    deal,
     touchedAt,
     touchedMonth: touchedAt == null ? null : monthIndex(new Date(touchedAt)),
     statusMonth: statusAt == null ? null : monthIndex(new Date(statusAt)),
@@ -6274,6 +6281,7 @@ function getOutreachSnapshot() {
   return {
     months: buildOutreachMonths(rows),
     mode: trendBucketMode,
+    rows,
     kpis: {
       touched: rows.length,
       interested: interestedOnly + committed,
@@ -6281,6 +6289,315 @@ function getOutreachSnapshot() {
       totalCards: population.length,
     },
   };
+}
+
+/* Click-to-drill-down for the outreach chart and KPI tiles.
+   Uses the same touched / current-column buckets as the bars. */
+let dashDrill = null;
+let dashTrendTipLock = false;
+let dashTrendTipLockPoint = null;
+
+function lockDashTrendTip(event) {
+  dashTrendTipLock = true;
+  dashTrendTipLockPoint = event
+    ? { x: event.clientX, y: event.clientY }
+    : null;
+}
+
+function unlockDashTrendTip() {
+  dashTrendTipLock = false;
+  dashTrendTipLockPoint = null;
+}
+
+const DASH_DRILL_STAGES = [
+  { id: "all", label: "All" },
+  { id: "committed", label: "Committed" },
+  { id: "interestedOnly", label: "Interested" },
+  { id: "open", label: "Open" },
+  { id: "lost", label: "Lost" },
+];
+
+function dashDrillSegmentLabel(segment) {
+  return DASH_DRILL_STAGES.find((stage) => stage.id === segment)?.label || "Touched";
+}
+
+function dealDisplayName(deal) {
+  return String(deal?.company || "").trim() || "Untitled deal";
+}
+
+function outreachRowInMonth(row, index, mode) {
+  if (mode === "cumulative") return row.statusMonth != null && row.statusMonth <= index;
+  return row.touchedMonth === index;
+}
+
+function outreachRowsForMonth(rows, index, mode, segment = "all") {
+  return (rows || []).filter((row) => {
+    if (!outreachRowInMonth(row, index, mode)) return false;
+    if (!segment || segment === "all") return true;
+    return row.segment === segment;
+  });
+}
+
+function outreachRowsForKpi(rows, kpi) {
+  const list = rows || [];
+  if (kpi === "commit") return list.filter((row) => row.segment === "committed");
+  if (kpi === "interest") {
+    return list.filter((row) => row.segment === "committed" || row.segment === "interestedOnly");
+  }
+  return list.slice();
+}
+
+function sortOutreachRows(rows) {
+  return [...rows].sort((a, b) => {
+    const byTouch = (b.touchedAt || 0) - (a.touchedAt || 0);
+    if (byTouch) return byTouch;
+    return dealDisplayName(a.deal).localeCompare(dealDisplayName(b.deal));
+  });
+}
+
+function previewOutreachNames(rows, limit = 4) {
+  const names = sortOutreachRows(rows).map((row) => dealDisplayName(row.deal));
+  if (!names.length) return "No matching deals";
+  if (names.length <= limit) return names.join(", ");
+  return `${names.slice(0, limit).join(", ")}, +${names.length - limit} more — click to view all`;
+}
+
+function dashDrillSourceKey(drill) {
+  if (!drill) return "";
+  if (drill.kind === "kpi") return `kpi:${drill.kpi}`;
+  return `month:${drill.monthIndex}:${drill.sourceStage || "all"}`;
+}
+
+function dashDrillPopulation(snapshot) {
+  if (!dashDrill || !snapshot) return [];
+  if (dashDrill.kind === "month") {
+    return outreachRowsForMonth(snapshot.rows, dashDrill.monthIndex, snapshot.mode, "all");
+  }
+  return outreachRowsForKpi(snapshot.rows, dashDrill.kpi);
+}
+
+function dashDrillVisibleRows(snapshot) {
+  const population = dashDrillPopulation(snapshot);
+  if (!dashDrill || dashDrill.stage === "all") return population;
+  return population.filter((row) => row.segment === dashDrill.stage);
+}
+
+function syncDashDrill(snapshot) {
+  if (!dashDrill) return;
+  if (dashDrill.kind !== "month") return;
+  const month = (snapshot.months || []).find(
+    (item) => monthIndex(item.start) === dashDrill.monthIndex && item.touched
+  );
+  if (!month) dashDrill = null;
+}
+
+function refreshDashboardKeepingScroll() {
+  const scrollTop = dashboardBodyEl.scrollTop;
+  renderDashboard();
+  dashboardBodyEl.scrollTop = scrollTop;
+}
+
+function closeDashDrill() {
+  if (!dashDrill) return;
+  dashDrill = null;
+  refreshDashboardKeepingScroll();
+}
+
+function setDashDrill(next) {
+  const same = Boolean(dashDrill && next && dashDrillSourceKey(dashDrill) === dashDrillSourceKey(next));
+  dashDrill = same ? null : next;
+  refreshDashboardKeepingScroll();
+}
+
+function openDashDrillMonth(month, segment = "all") {
+  if (!month?.touched) return;
+  setDashDrill({
+    kind: "month",
+    monthIndex: monthIndex(month.start),
+    sourceStage: segment || "all",
+    stage: segment || "all",
+    kpi: null,
+  });
+}
+
+function openDashDrillKpi(kpi) {
+  const stage = kpi === "commit" ? "committed" : "all";
+  setDashDrill({
+    kind: "kpi",
+    monthIndex: null,
+    sourceStage: stage,
+    stage,
+    kpi,
+  });
+}
+
+function setDashDrillStage(stage) {
+  if (!dashDrill) return;
+  dashDrill = { ...dashDrill, stage: stage || "all" };
+  refreshDashboardKeepingScroll();
+}
+
+function formatDealDay(timestamp) {
+  if (!timestamp) return "—";
+  return new Date(timestamp).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function dealCurrentStageId(deal) {
+  if (!deal) return "prospects";
+  if (deal.stage === "dismissed" || deal.dismissedAt) return "dismissed";
+  return deal.stage || "prospects";
+}
+
+function dealCurrentStageLabel(deal) {
+  const id = dealCurrentStageId(deal);
+  if (id === "dismissed") return "Dismissed";
+  return stageLabel(id) || "Prospects";
+}
+
+function dealLastUpdateSummary(deal) {
+  const notes = (deal?.notes || [])
+    .filter((note) =>
+      !isBriefNote(note) &&
+      !isValueNote(note) &&
+      !isMilestoneNote(note) &&
+      !isToolFileNote(note) &&
+      String(note.text || "").trim()
+    )
+    .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  const latest = notes[0];
+  if (latest) {
+    const text = String(latest.text).trim().replace(/\s+/g, " ");
+    const clipped = text.length > 72 ? `${text.slice(0, 69)}…` : text;
+    const at = latest.updatedAt || latest.createdAt;
+    return at ? `${clipped} · ${formatShortDate(at)}` : clipped;
+  }
+  const tags = [deal?.industry, deal?.tool].map((value) => String(value || "").trim()).filter(Boolean);
+  if (tags.length) return tags.join(" · ");
+  return "—";
+}
+
+function openDashboardDeal(deal) {
+  if (!deal) return;
+  const live = deals.find((item) => item.id === deal.id) || deal;
+  const readOnly = live.stage === "dismissed" || Boolean(live.dismissedAt);
+  openModal({ deal: live, readOnly });
+}
+
+function dashDrillTitle(snapshot) {
+  const visible = dashDrillVisibleRows(snapshot);
+  const count = visible.length;
+  let bucket = "Touched deals";
+  if (dashDrill.stage !== "all") bucket = `${dashDrillSegmentLabel(dashDrill.stage)} deals`;
+  else if (dashDrill.kind === "kpi" && dashDrill.kpi === "interest") bucket = "Interested or Committed";
+  else if (dashDrill.kind === "kpi" && dashDrill.kpi === "commit") bucket = "Committed";
+  if (dashDrill.kind === "month") {
+    const month = snapshot.months.find((item) => monthIndex(item.start) === dashDrill.monthIndex);
+    const when = month ? formatMonthYear(month.start) : "Selected month";
+    return `${when} · ${bucket} (${count})`;
+  }
+  return `All time · ${bucket} (${count})`;
+}
+
+function renderDashDrillPanel() {
+  if (!dashDrill) return null;
+  const snapshot = getOutreachSnapshot();
+  syncDashDrill(snapshot);
+  if (!dashDrill) return null;
+
+  const population = dashDrillPopulation(snapshot);
+  const visible = sortOutreachRows(dashDrillVisibleRows(snapshot));
+  const card = dashCard("dash-drill");
+  card.setAttribute("role", "region");
+  card.setAttribute("aria-label", dashDrillTitle(snapshot));
+
+  const head = dashEl("header", "dash-drill-head");
+  const titleWrap = dashEl("div", "dash-drill-title-wrap");
+  titleWrap.append(dashEl("h2", "dash-drill-title", dashDrillTitle(snapshot)));
+  const closeBtn = dashEl("button", "dash-drill-close", "Close ×");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Close deal list");
+  closeBtn.addEventListener("click", closeDashDrill);
+  head.append(titleWrap, closeBtn);
+
+  const pills = dashEl("div", "dash-drill-pills");
+  pills.setAttribute("role", "tablist");
+  pills.setAttribute("aria-label", "Filter deals by stage");
+  for (const stage of DASH_DRILL_STAGES) {
+    const count = stage.id === "all"
+      ? population.length
+      : population.filter((row) => row.segment === stage.id).length;
+    const pill = dashEl("button", "dash-drill-pill", `${stage.label} (${count})`);
+    pill.type = "button";
+    pill.setAttribute("role", "tab");
+    const on = dashDrill.stage === stage.id;
+    pill.classList.toggle("is-active", on);
+    pill.setAttribute("aria-selected", on ? "true" : "false");
+    pill.addEventListener("click", () => setDashDrillStage(stage.id));
+    pills.append(pill);
+  }
+
+  card.append(head, pills);
+
+  if (!visible.length) {
+    card.append(dashEl("p", "dash-note", "No deals in this bucket."));
+    return card;
+  }
+
+  const tableWrap = dashEl("div", "dash-drill-table-wrap");
+  const table = dashEl("table", "dash-drill-table");
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const label of ["Deal name", "Current stage", "First touched", "Last update / note"]) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = label;
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const tbody = document.createElement("tbody");
+  for (const row of visible) {
+    const deal = row.deal;
+    const tr = document.createElement("tr");
+    tr.tabIndex = 0;
+    tr.setAttribute("role", "button");
+    tr.setAttribute("aria-label", `Open ${dealDisplayName(deal)}`);
+    tr.addEventListener("click", () => openDashboardDeal(deal));
+    tr.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openDashboardDeal(deal);
+      }
+    });
+
+    const nameCell = document.createElement("td");
+    nameCell.className = "dash-drill-name";
+    const name = dashEl("span", "dash-drill-deal", dealDisplayName(deal));
+    const openCue = dashEl("span", "dash-drill-open", "open card");
+    nameCell.append(name, openCue);
+
+    const stageCell = document.createElement("td");
+    const stagePill = dashEl("span", "dash-drill-stage", dealCurrentStageLabel(deal));
+    stagePill.dataset.stage = dealCurrentStageId(deal);
+    stageCell.append(stagePill);
+
+    const touchedCell = document.createElement("td");
+    touchedCell.textContent = formatDealDay(row.touchedAt);
+
+    const noteCell = document.createElement("td");
+    noteCell.className = "dash-drill-note";
+    noteCell.textContent = dealLastUpdateSummary(deal);
+
+    tr.append(nameCell, stageCell, touchedCell, noteCell);
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  tableWrap.append(table);
+  card.append(tableWrap, dashEl("p", "dash-drill-foot", "Click any row to open that deal card."));
+  return card;
 }
 
 function formatWholePct(part, total) {
@@ -6365,6 +6682,7 @@ function renderDashTrendCard() {
   card.append(snapshot.mode === "cumulative"
     ? renderCumulativeFootnote()
     : renderCohortFootnote());
+  card.append(dashEl("p", "dash-trend-drill-hint", "Click any bar, segment, or KPI tile to inspect deal names."));
   return card;
 }
 
@@ -6580,17 +6898,26 @@ function renderDashTrendChart(canvas, snapshot) {
     b: padT + 18,
   }];
   const ratePoints = [];
+  const monthBars = [];
+  const segmentHits = [];
 
   months.forEach((month, index) => {
     const slotX = padL + index * slot;
     const hit = createSvgEl("rect", {
-      class: "dash-trend-hit",
+      class: month.touched ? "dash-trend-hit is-clickable" : "dash-trend-hit",
       x: String(slotX),
       y: "0",
       width: String(slot),
       height: String(svgH - padB),
     });
     hit.dataset.index = String(index);
+    if (
+      dashDrill?.kind === "month" &&
+      dashDrill.monthIndex === monthIndex(month.start) &&
+      (dashDrill.sourceStage || "all") === "all"
+    ) {
+      hit.classList.add("is-selected");
+    }
     svg.append(hit);
 
     const label = createSvgEl("text", {
@@ -6648,6 +6975,7 @@ function renderDashTrendChart(canvas, snapshot) {
 
     const barBox = { l: barLeft - 2, t: barTop - 2, r: barLeft + barW + 2, b: baseline + 2 };
     obstacles.push(barBox);
+    monthBars[index] = { barLeft, barTop, barW, baseline, parts };
 
     for (const part of parts) {
       const attrs = {
@@ -6664,6 +6992,15 @@ function renderDashTrendChart(canvas, snapshot) {
         attrs["stroke-width"] = "1";
       }
       svg.append(createSvgEl("rect", attrs));
+      segmentHits.push({
+        index,
+        month,
+        key: part.key,
+        x: barLeft,
+        y: part.y,
+        w: barW,
+        h: Math.max(part.h, 1),
+      });
 
       const showInside = part.h >= 12 && !(part.key === "lost" && part.count === 1);
       if (showInside) {
@@ -6784,6 +7121,38 @@ function renderDashTrendChart(canvas, snapshot) {
     svg.append(label);
   }
 
+  if (dashDrill?.kind === "month") {
+    const selectedIndex = months.findIndex((month) => monthIndex(month.start) === dashDrill.monthIndex);
+    const selectedBar = selectedIndex >= 0 ? monthBars[selectedIndex] : null;
+    if (selectedBar) {
+      svg.append(createSvgEl("rect", {
+        class: "dash-trend-bar-select",
+        x: String(selectedBar.barLeft - 4),
+        y: String(selectedBar.barTop - 4),
+        width: String(selectedBar.barW + 8),
+        height: String(selectedBar.baseline - selectedBar.barTop + 8),
+        rx: "6",
+      }));
+    }
+  }
+
+  for (const part of segmentHits) {
+    const selected =
+      dashDrill?.kind === "month" &&
+      dashDrill.monthIndex === monthIndex(part.month.start) &&
+      dashDrill.sourceStage === part.key;
+    const hit = createSvgEl("rect", {
+      class: selected ? "dash-trend-seg-hit is-selected" : "dash-trend-seg-hit",
+      x: String(part.x),
+      y: String(part.y),
+      width: String(part.w),
+      height: String(part.h),
+    });
+    hit.dataset.index = String(part.index);
+    hit.dataset.segment = part.key;
+    svg.append(hit);
+  }
+
   canvas.style.width = `${svgW}px`;
   canvas.append(svg);
 
@@ -6796,14 +7165,20 @@ function renderDashTrendChart(canvas, snapshot) {
   const hideTip = () => {
     tip.hidden = true;
     svg.querySelectorAll(".dash-trend-hit.is-active").forEach((el) => el.classList.remove("is-active"));
+    svg.querySelectorAll(".dash-trend-seg-hit.is-active").forEach((el) => el.classList.remove("is-active"));
   };
 
-  const showTip = (month, index, hit) => {
+  const showTip = (month, index, hit, segment = null) => {
+    if (dashTrendTipLock) return;
     svg.querySelectorAll(".dash-trend-hit.is-active").forEach((el) => el.classList.remove("is-active"));
-    hit.classList.add("is-active");
+    svg.querySelectorAll(".dash-trend-seg-hit.is-active").forEach((el) => el.classList.remove("is-active"));
+    const monthHit = svg.querySelector(`.dash-trend-hit[data-index="${index}"]`);
+    monthHit?.classList.add("is-active");
+    hit?.classList.add("is-active");
     tip.replaceChildren();
     const cohort = mode !== "cumulative";
-    const titleText = `${formatMonthYear(month.start)} · ${cohort ? "touched cohort" : "cumulative to date"}`;
+    const titleBase = `${formatMonthYear(month.start)} · ${cohort ? "touched cohort" : "cumulative to date"}`;
+    const titleText = segment ? `${titleBase} · ${dashDrillSegmentLabel(segment)}` : titleBase;
     tip.append(dashEl("div", "dash-trend-tip-title", titleText));
     const rows = [
       ["", `Touched ${month.touched}`],
@@ -6835,6 +7210,21 @@ function renderDashTrendChart(canvas, snapshot) {
     if (cohort && month.dropped > 0) {
       tip.append(dashEl("div", "dash-trend-tip-rate is-flow", `Dropped from Committed: ${month.dropped}`));
     }
+    if (month.touched) {
+      const previewRows = outreachRowsForMonth(
+        snapshot.rows,
+        monthIndex(month.start),
+        mode,
+        segment || "all"
+      );
+      tip.append(dashEl("div", "dash-trend-tip-rule"));
+      tip.append(dashEl(
+        "div",
+        "dash-trend-tip-deals",
+        `Deals: ${previewOutreachNames(previewRows)}`
+      ));
+      tip.append(dashEl("div", "dash-trend-tip-hint", "Click to view all below"));
+    }
     tip.hidden = false;
     const tipW = tip.offsetWidth;
     const tipH = tip.offsetHeight;
@@ -6861,10 +7251,52 @@ function renderDashTrendChart(canvas, snapshot) {
       if (event.pointerType === "touch") return;
       showTip(month, index, hit);
     });
-    hit.addEventListener("pointerup", () => showTip(month, index, hit));
+    hit.addEventListener("click", (event) => {
+      lockDashTrendTip(event);
+      hideTip();
+      openDashDrillMonth(month, "all");
+    });
+  });
+  svg.querySelectorAll(".dash-trend-seg-hit").forEach((hit) => {
+    const index = Number(hit.dataset.index);
+    const month = months[index];
+    const segment = hit.dataset.segment;
+    hit.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "touch") return;
+      event.stopPropagation();
+      showTip(month, index, hit, segment);
+    });
+    hit.addEventListener("click", (event) => {
+      event.stopPropagation();
+      lockDashTrendTip(event);
+      hideTip();
+      openDashDrillMonth(month, segment);
+    });
+  });
+  svg.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "touch" || !dashTrendTipLock) return;
+    if (dashTrendTipLockPoint) {
+      const moved = Math.hypot(
+        event.clientX - dashTrendTipLockPoint.x,
+        event.clientY - dashTrendTipLockPoint.y
+      );
+      if (moved < 8) return;
+    }
+    unlockDashTrendTip();
+    const target = event.target;
+    const segmentHit = target?.classList?.contains("dash-trend-seg-hit") ? target : null;
+    const monthHit = target?.classList?.contains("dash-trend-hit") ? target : null;
+    if (segmentHit) {
+      const index = Number(segmentHit.dataset.index);
+      showTip(months[index], index, segmentHit, segmentHit.dataset.segment);
+    } else if (monthHit) {
+      const index = Number(monthHit.dataset.index);
+      showTip(months[index], index, monthHit);
+    }
   });
   svg.addEventListener("pointerleave", (event) => {
     if (event.pointerType === "touch") return;
+    unlockDashTrendTip();
     hideTip();
   });
   canvas.closest(".dash-trend")?.addEventListener("scroll", hideTip, { passive: true });
@@ -6885,6 +7317,7 @@ function renderDashKpiColumn() {
       sub: kpis.touched
         ? `${kpis.committed} of ${kpis.touched} touched ${touchedWord} are Committed`
         : "No touched deals yet",
+      drillKpi: kpis.touched ? "commit" : null,
     }),
     renderDashKpiTile({
       label: "Interest rate",
@@ -6892,6 +7325,7 @@ function renderDashKpiColumn() {
       sub: kpis.touched
         ? `${kpis.interested} of ${kpis.touched} touched are Interested or Committed`
         : "No touched deals yet",
+      drillKpi: kpis.touched ? "interest" : null,
     }),
     renderDashKpiTile({
       label: "Interested → Committed",
@@ -6904,15 +7338,42 @@ function renderDashKpiColumn() {
       label: "Touched, all time",
       value: String(kpis.touched),
       sub: `of ${kpis.totalCards} deal ${kpis.totalCards === 1 ? "card" : "cards"} (${share})`,
+      drillKpi: kpis.touched ? "touched" : null,
     })
   );
   return column;
 }
 
-function renderDashKpiTile({ modifier, label, value, sub }) {
+function renderDashKpiTile({ modifier, label, value, sub, drillKpi = null }) {
   const card = dashCard(modifier ? `dash-kpi ${modifier}` : "dash-kpi");
+  const selected = Boolean(drillKpi && dashDrill?.kind === "kpi" && dashDrill.kpi === drillKpi);
+  if (drillKpi) {
+    card.classList.add("is-clickable");
+    card.classList.toggle("is-selected", selected);
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-pressed", selected ? "true" : "false");
+    card.setAttribute("aria-label", `${label}: ${value}. Click to inspect deals.`);
+    const head = dashEl("div", "dash-kpi-head");
+    const cue = dashEl("span", "dash-kpi-cue", "↗");
+    cue.setAttribute("aria-hidden", "true");
+    head.append(dashEl("h2", "dash-label", label), cue);
+    card.append(head);
+    const activate = (event) => {
+      lockDashTrendTip(event);
+      openDashDrillKpi(drillKpi);
+    };
+    card.addEventListener("click", activate);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+  } else {
+    card.append(dashEl("h2", "dash-label", label));
+  }
   card.append(
-    dashEl("h2", "dash-label", label),
     dashEl("p", "dash-kpi-value", value),
     dashEl("p", "dash-note", sub)
   );
