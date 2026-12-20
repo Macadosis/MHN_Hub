@@ -6393,9 +6393,6 @@ function setDashDrill(next) {
   const same = Boolean(dashDrill && next && dashDrillSourceKey(dashDrill) === dashDrillSourceKey(next));
   dashDrill = same ? null : next;
   refreshDashboardKeepingScroll();
-  if (dashDrill) {
-    dashboardBodyEl.querySelector(".dash-drill")?.scrollIntoView({ block: "nearest" });
-  }
 }
 
 function openDashDrillMonth(month, segment = "all") {
