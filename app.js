@@ -6295,6 +6295,19 @@ function getOutreachSnapshot() {
    Uses the same touched / current-column buckets as the bars. */
 let dashDrill = null;
 let dashTrendTipLock = false;
+let dashTrendTipLockPoint = null;
+
+function lockDashTrendTip(event) {
+  dashTrendTipLock = true;
+  dashTrendTipLockPoint = event
+    ? { x: event.clientX, y: event.clientY }
+    : null;
+}
+
+function unlockDashTrendTip() {
+  dashTrendTipLock = false;
+  dashTrendTipLockPoint = null;
+}
 
 const DASH_DRILL_STAGES = [
   { id: "all", label: "All" },
@@ -7238,8 +7251,8 @@ function renderDashTrendChart(canvas, snapshot) {
       if (event.pointerType === "touch") return;
       showTip(month, index, hit);
     });
-    hit.addEventListener("click", () => {
-      dashTrendTipLock = true;
+    hit.addEventListener("click", (event) => {
+      lockDashTrendTip(event);
       hideTip();
       openDashDrillMonth(month, "all");
     });
@@ -7255,14 +7268,35 @@ function renderDashTrendChart(canvas, snapshot) {
     });
     hit.addEventListener("click", (event) => {
       event.stopPropagation();
-      dashTrendTipLock = true;
+      lockDashTrendTip(event);
       hideTip();
       openDashDrillMonth(month, segment);
     });
   });
+  svg.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "touch" || !dashTrendTipLock) return;
+    if (dashTrendTipLockPoint) {
+      const moved = Math.hypot(
+        event.clientX - dashTrendTipLockPoint.x,
+        event.clientY - dashTrendTipLockPoint.y
+      );
+      if (moved < 8) return;
+    }
+    unlockDashTrendTip();
+    const target = event.target;
+    const segmentHit = target?.classList?.contains("dash-trend-seg-hit") ? target : null;
+    const monthHit = target?.classList?.contains("dash-trend-hit") ? target : null;
+    if (segmentHit) {
+      const index = Number(segmentHit.dataset.index);
+      showTip(months[index], index, segmentHit, segmentHit.dataset.segment);
+    } else if (monthHit) {
+      const index = Number(monthHit.dataset.index);
+      showTip(months[index], index, monthHit);
+    }
+  });
   svg.addEventListener("pointerleave", (event) => {
     if (event.pointerType === "touch") return;
-    dashTrendTipLock = false;
+    unlockDashTrendTip();
     hideTip();
   });
   canvas.closest(".dash-trend")?.addEventListener("scroll", hideTip, { passive: true });
@@ -7325,8 +7359,8 @@ function renderDashKpiTile({ modifier, label, value, sub, drillKpi = null }) {
     cue.setAttribute("aria-hidden", "true");
     head.append(dashEl("h2", "dash-label", label), cue);
     card.append(head);
-    const activate = () => {
-      dashTrendTipLock = true;
+    const activate = (event) => {
+      lockDashTrendTip(event);
       openDashDrillKpi(drillKpi);
     };
     card.addEventListener("click", activate);
