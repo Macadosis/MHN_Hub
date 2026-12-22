@@ -149,6 +149,13 @@ const dealContractFileBtn = document.getElementById("dealContractFileBtn");
 const dealContractFileInput = document.getElementById("dealContractFileInput");
 const dealToolFileBtn = document.getElementById("dealToolFileBtn");
 const dealToolFileInput = document.getElementById("dealToolFileInput");
+const dealToolRowsEl = document.getElementById("dealToolRows");
+const addDealToolBtn = document.getElementById("addDealToolBtn");
+const dealToolsTotalEl = document.getElementById("dealToolsTotal");
+const dealToolsLabelEl = document.getElementById("dealToolsLabel");
+const dealToolsTotalValueEl = document.getElementById("dealToolsTotalValue");
+const dealToolsTotalSupportEl = document.getElementById("dealToolsTotalSupport");
+const dealToolsTotalSupportYearEl = document.getElementById("dealToolsTotalSupportYear");
 const commitContractFileBtn = document.getElementById("commitContractFileBtn");
 const commitContractFileInput = document.getElementById("commitContractFileInput");
 
@@ -159,6 +166,8 @@ let modalContractFileName = "";
 let modalToolFile = null;
 let modalToolFilePath = "";
 let modalToolFileName = "";
+let modalToolRows = [];
+let modalToolPickId = "";
 let commitContractFile = null;
 let commitContractFilePath = "";
 let commitContractFileName = "";
@@ -831,6 +840,7 @@ const BRIEF_NOTE_KIND = "brief";
 const VALUE_NOTE_KIND = "value-propositions";
 const MILESTONE_NOTE_KIND = "milestones";
 const TOOL_FILE_NOTE_KIND = "tool-file";
+const DEAL_TOOLS_NOTE_KIND = "deal-tools";
 const DEAL_MILESTONES = [
   { id: "quoted", label: "Quoted" },
   { id: "contractSigned", label: "Contract signed" },
@@ -958,6 +968,61 @@ function isToolFileNote(note) {
   return note?.kind === TOOL_FILE_NOTE_KIND;
 }
 
+function isDealToolsNote(note) {
+  return note?.kind === DEAL_TOOLS_NOTE_KIND;
+}
+
+function normalizeToolRow(row = {}) {
+  return {
+    id: row.id || crypto.randomUUID(),
+    name: String(row.name || "").trim(),
+    value: Number(row.value) > 0 ? Number(row.value) : 0,
+    supportMonthly: Number(row.supportMonthly) > 0 ? Number(row.supportMonthly) : 0,
+    filePath: String(row.filePath || ""),
+    fileName: String(row.fileName || ""),
+    pendingFile: row.pendingFile || null,
+  };
+}
+
+function toolsFromDeal(deal) {
+  const note = (deal?.notes || []).find(isDealToolsNote);
+  if (note?.text) {
+    try {
+      const parsed = JSON.parse(note.text);
+      if (Array.isArray(parsed) && parsed.length) return parsed.map((row) => normalizeToolRow(row));
+    } catch {
+      /* Older deals only have the single tool fields. */
+    }
+  }
+  const file = toolFileFromNotes(deal?.notes);
+  const name = String(deal?.tool || "").trim();
+  const value = Number(deal?.value) || 0;
+  const supportMonthly = Number(deal?.supportMonthly) || 0;
+  if (!name && !value && !supportMonthly && !file.path && !file.fileName) return [];
+  return [
+    normalizeToolRow({
+      name,
+      value,
+      supportMonthly,
+      filePath: file.path,
+      fileName: file.fileName,
+    }),
+  ];
+}
+
+function dealToolNames(deal) {
+  const names = toolsFromDeal(deal)
+    .map((row) => row.name)
+    .filter(Boolean);
+  if (names.length) return names;
+  const fallback = String(deal?.tool || "").trim();
+  return fallback ? [fallback] : [];
+}
+
+function dealToolLabel(deal) {
+  return dealToolNames(deal).join(" · ");
+}
+
 function toolFileFromNotes(notes) {
   const note = (notes || []).find(isToolFileNote);
   if (!note?.text) return { path: "", fileName: "" };
@@ -970,6 +1035,274 @@ function toolFileFromNotes(notes) {
   } catch {
     return { path: "", fileName: "" };
   }
+}
+
+function syncDealToolsNote(rows) {
+  const existing = modalNotes.find(isDealToolsNote);
+  const payload = rows.map((row) => ({
+    name: row.name || "",
+    value: Number(row.value) || 0,
+    supportMonthly: Number(row.supportMonthly) || 0,
+    filePath: row.filePath || "",
+    fileName: row.fileName || "",
+  }));
+  if (!payload.length) {
+    if (existing) modalNotes = modalNotes.filter((note) => note !== existing);
+    return;
+  }
+  const text = JSON.stringify(payload);
+  if (existing) {
+    if (existing.text !== text) {
+      existing.text = text;
+      existing.updatedAt = Date.now();
+      existing.updatedBy = stampCurrentUser(existing.createdBy);
+    }
+    return;
+  }
+  modalNotes.push({
+    id: crypto.randomUUID(),
+    kind: DEAL_TOOLS_NOTE_KIND,
+    text,
+    createdAt: Date.now(),
+    updatedAt: null,
+    createdBy: stampCurrentUser(),
+    updatedBy: "",
+  });
+}
+
+function parseDealAmount(raw) {
+  const text = String(raw || "")
+    .trim()
+    .replace(/\s/g, "")
+    .replace(",", ".");
+  if (!text) return 0;
+  const amount = Number(text);
+  return Number.isFinite(amount) ? amount : NaN;
+}
+
+function formatDealAmount(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) return "";
+  return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 }).format(amount);
+}
+
+function placeDealAmountCaretAtEnd(input) {
+  if (!input || input.readOnly) return;
+  const end = input.value.length;
+  input.setSelectionRange(end, end);
+}
+
+function collectDealToolRowsFromDom() {
+  if (!dealToolRowsEl) return;
+  for (const rowEl of dealToolRowsEl.querySelectorAll(".deal-tool-row")) {
+    const row = modalToolRows.find((item) => item.id === rowEl.dataset.toolId);
+    if (!row) continue;
+    row.name = rowEl.querySelector("[data-tool-name]")?.value || "";
+    const value = parseDealAmount(rowEl.querySelector("[data-tool-value]")?.value);
+    const support = parseDealAmount(rowEl.querySelector("[data-tool-support]")?.value);
+    row.value = Number.isFinite(value) && value > 0 ? value : 0;
+    row.supportMonthly = Number.isFinite(support) && support > 0 ? support : 0;
+  }
+}
+
+function dealToolTotals() {
+  return modalToolRows.reduce(
+    (totals, row) => {
+      totals.value += Number(row.value) || 0;
+      totals.supportMonthly += Number(row.supportMonthly) || 0;
+      return totals;
+    },
+    { value: 0, supportMonthly: 0 }
+  );
+}
+
+function updateDealToolsTotal() {
+  collectDealToolRowsFromDom();
+  if (dealToolsLabelEl) {
+    dealToolsLabelEl.textContent = `Tools (${modalToolRows.length})`;
+  }
+  if (!dealToolsTotalEl) return;
+  const totals = dealToolTotals();
+  dealToolsTotalEl.hidden = false;
+  if (dealToolsTotalValueEl) {
+    dealToolsTotalValueEl.textContent = formatDealAmount(totals.value) || "0";
+  }
+  if (dealToolsTotalSupportEl) {
+    const yearly = (Number(totals.supportMonthly) || 0) * 12;
+    dealToolsTotalSupportEl.textContent = formatDealAmount(yearly) || "0";
+  }
+  if (dealToolsTotalSupportYearEl) {
+    dealToolsTotalSupportYearEl.textContent = "ARR";
+  }
+}
+
+function toolFileButtonMarkup() {
+  return `
+    <svg class="field-file-icon-empty" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+    <svg class="field-file-icon-attached" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      <path d="M14 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      <path d="M9 13h6M9 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>
+  `;
+}
+
+function renderDealToolRows() {
+  if (!dealToolRowsEl) return;
+  collectDealToolRowsFromDom();
+  dealToolRowsEl.innerHTML = "";
+  modalToolRows.forEach((row) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "deal-tool-row";
+    rowEl.dataset.toolId = row.id;
+
+    const combo = document.createElement("div");
+    combo.className = "combobox input-with-action";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.dataset.toolName = "";
+    nameInput.value = row.name || "";
+    nameInput.placeholder = "Product / service";
+    nameInput.autocomplete = "off";
+    nameInput.setAttribute("role", "combobox");
+    nameInput.setAttribute("aria-autocomplete", "list");
+    nameInput.setAttribute("aria-expanded", "false");
+    nameInput.setAttribute("aria-controls", "toolSuggestions");
+    nameInput.readOnly = modalReadOnly;
+    nameInput.title = row.name || "";
+    nameInput.addEventListener("input", () => {
+      nameInput.title = nameInput.value.trim();
+    });
+
+    const fileBtn = document.createElement("button");
+    fileBtn.type = "button";
+    fileBtn.className = "field-file-btn";
+    fileBtn.dataset.toolFile = row.id;
+    fileBtn.innerHTML = toolFileButtonMarkup();
+    syncAttachedFileButton(fileBtn, {
+      fileName: row.fileName,
+      path: row.filePath,
+      pendingFile: row.pendingFile,
+      emptyLabel: "Upload document",
+      emptyTitle: "Upload document (PDF or Word)",
+      openNoun: "document",
+    });
+
+    combo.append(nameInput, fileBtn);
+
+    let removeBtn = null;
+    if (!modalReadOnly && modalToolRows.length > 1) {
+      removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "deal-tool-remove";
+      removeBtn.dataset.toolRemove = row.id;
+      removeBtn.setAttribute("aria-label", "Remove tool");
+      removeBtn.title = "Remove tool";
+      const icon = createSvgEl("svg", {
+        width: "16.8",
+        height: "16.8",
+        viewBox: "0 0 16 16",
+        fill: "none",
+        "aria-hidden": "true",
+      });
+      const stroke = {
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      };
+      icon.append(
+        createSvgEl("path", { ...stroke, d: "M3.2 4.4h9.6" }),
+        createSvgEl("path", { ...stroke, d: "M6.4 4.4V3.3a.7.7 0 0 1 .7-.7h1.8a.7.7 0 0 1 .7.7v1.1" }),
+        createSvgEl("path", { ...stroke, d: "M4.4 4.4l.55 8.1a.9.9 0 0 0 .9.8h4.3a.9.9 0 0 0 .9-.8l.55-8.1" }),
+        createSvgEl("path", { ...stroke, d: "M6.7 7v3.4M9.3 7v3.4" })
+      );
+      removeBtn.appendChild(icon);
+    }
+
+    const valueInput = document.createElement("input");
+    valueInput.type = "text";
+    valueInput.inputMode = "decimal";
+    valueInput.dataset.toolValue = "";
+    valueInput.required = true;
+    valueInput.readOnly = modalReadOnly;
+    valueInput.placeholder = "0";
+    valueInput.setAttribute("aria-label", "Deal (€)");
+    valueInput.value = formatDealAmount(row.value);
+    valueInput.addEventListener("focus", () => {
+      if (modalReadOnly) return;
+      const amount = parseDealAmount(valueInput.value);
+      if (valueInput.value !== "" && amount !== 0) {
+        valueInput.value = Number.isFinite(amount) ? String(amount) : valueInput.value;
+      } else {
+        valueInput.value = "";
+      }
+      placeDealAmountCaretAtEnd(valueInput);
+      requestAnimationFrame(() => placeDealAmountCaretAtEnd(valueInput));
+    });
+    valueInput.addEventListener("mouseup", () => {
+      placeDealAmountCaretAtEnd(valueInput);
+    });
+    valueInput.addEventListener("input", () => {
+      valueInput.setCustomValidity("");
+      placeDealAmountCaretAtEnd(valueInput);
+    });
+    valueInput.addEventListener("blur", () => {
+      const amount = parseDealAmount(valueInput.value);
+      valueInput.value = formatDealAmount(amount);
+      valueInput.setCustomValidity("");
+    });
+
+    const supportInput = document.createElement("input");
+    supportInput.type = "text";
+    supportInput.inputMode = "decimal";
+    supportInput.placeholder = "Optional";
+    supportInput.dataset.toolSupport = "";
+    supportInput.readOnly = modalReadOnly;
+    supportInput.setAttribute("aria-label", "Support (€)");
+    supportInput.value = formatDealAmount(row.supportMonthly);
+    supportInput.addEventListener("focus", () => {
+      if (modalReadOnly) return;
+      const amount = parseDealAmount(supportInput.value);
+      if (Number.isFinite(amount) && amount > 0) supportInput.value = String(amount);
+      placeDealAmountCaretAtEnd(supportInput);
+      requestAnimationFrame(() => placeDealAmountCaretAtEnd(supportInput));
+    });
+    supportInput.addEventListener("mouseup", () => {
+      placeDealAmountCaretAtEnd(supportInput);
+    });
+    supportInput.addEventListener("input", () => {
+      placeDealAmountCaretAtEnd(supportInput);
+    });
+    supportInput.addEventListener("blur", () => {
+      supportInput.value = formatDealAmount(parseDealAmount(supportInput.value));
+    });
+
+    rowEl.append(combo, valueInput, supportInput);
+    if (removeBtn) {
+      rowEl.appendChild(removeBtn);
+    } else {
+      const spacer = document.createElement("span");
+      spacer.setAttribute("aria-hidden", "true");
+      rowEl.appendChild(spacer);
+    }
+    dealToolRowsEl.appendChild(rowEl);
+  });
+
+  if (addDealToolBtn) addDealToolBtn.hidden = modalReadOnly;
+  updateDealToolsTotal();
+}
+
+function loadDealToolRows(deal) {
+  const rows = toolsFromDeal(deal);
+  modalToolRows = rows.length ? rows : [normalizeToolRow({ value: deal ? 0 : DEFAULT_VALUE })];
+  if (dealToolFileInput) dealToolFileInput.value = "";
+  modalToolPickId = "";
+  renderDealToolRows();
 }
 
 function syncToolFileNote(path, fileName) {
@@ -1799,7 +2132,7 @@ function hasActiveFilters() {
 function getFilterOptions(key, counts = getFilterValueCounts(key).counts) {
   return [...new Set(
     getActiveDeals()
-      .map((deal) => (deal[key] || "").trim())
+      .flatMap((deal) => (key === "tool" ? dealToolNames(deal) : [(deal[key] || "").trim()]))
       .filter(Boolean)
   )].sort((a, b) => {
     const byCount = (counts.get(b) || 0) - (counts.get(a) || 0);
@@ -1812,12 +2145,12 @@ function getFilterValueCounts(key) {
   const counts = new Map();
   let incomplete = 0;
   for (const deal of getActiveDeals()) {
-    const value = (deal[key] || "").trim();
-    if (!value) {
+    const values = key === "tool" ? dealToolNames(deal) : [(deal[key] || "").trim()].filter(Boolean);
+    if (!values.length) {
       incomplete += 1;
       continue;
     }
-    counts.set(value, (counts.get(value) || 0) + 1);
+    for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
   }
   return { counts, incomplete };
 }
@@ -1830,7 +2163,9 @@ function appendFilterOptionCount(optionLabel, count) {
 }
 
 function hasIncompleteValues(key) {
-  return getActiveDeals().some((deal) => !(deal[key] || "").trim());
+  return getActiveDeals().some((deal) =>
+    key === "tool" ? dealToolNames(deal).length === 0 : !(deal[key] || "").trim()
+  );
 }
 
 function getActiveDeals() {
@@ -1959,26 +2294,28 @@ function getFieldMatches(
   const byValue = new Map();
   for (const deal of deals) {
     if (activeOnly && deal.stage === "dismissed") continue;
-    const value = (deal[fieldKey] || "").trim();
-    if (!value) continue;
-    const key = value.toLowerCase();
-    let entry = byValue.get(key);
-    if (!entry) {
-      entry = {
-        name: value,
-        hasActive: false,
-        hasDismissed: false,
-        hasPaused: false,
-        hasUnpaused: false,
-      };
-      byValue.set(key, entry);
-    }
-    if (deal.stage === "dismissed") {
-      entry.hasDismissed = true;
-    } else {
-      entry.hasActive = true;
-      if (isDealPaused(deal)) entry.hasPaused = true;
-      else entry.hasUnpaused = true;
+    const values =
+      fieldKey === "tool" ? dealToolNames(deal) : [(deal[fieldKey] || "").trim()].filter(Boolean);
+    for (const value of values) {
+      const key = value.toLowerCase();
+      let entry = byValue.get(key);
+      if (!entry) {
+        entry = {
+          name: value,
+          hasActive: false,
+          hasDismissed: false,
+          hasPaused: false,
+          hasUnpaused: false,
+        };
+        byValue.set(key, entry);
+      }
+      if (deal.stage === "dismissed") {
+        entry.hasDismissed = true;
+      } else {
+        entry.hasActive = true;
+        if (isDealPaused(deal)) entry.hasPaused = true;
+        else entry.hasUnpaused = true;
+      }
     }
   }
 
@@ -2039,7 +2376,7 @@ function closeFieldSuggestions(fieldKey) {
     state.home.appendChild(state.listEl);
   }
   state.activeIndex = -1;
-  state.input.setAttribute("aria-expanded", "false");
+  state.input?.setAttribute("aria-expanded", "false");
 }
 
 function fieldInputIsVisible(input) {
@@ -2105,6 +2442,10 @@ function selectFieldSuggestion(fieldKey, name) {
     applySharedCompanyProfile(name);
     renderCompanyHistory();
   }
+  if (fieldKey === "tool") {
+    collectDealToolRowsFromDom();
+    updateModalTitleTool();
+  }
 }
 
 function highlightFieldSuggestion(fieldKey, index) {
@@ -2157,6 +2498,71 @@ function renderFieldSuggestions(fieldKey) {
   placeFieldSuggestions(fieldKey);
 }
 
+function setupToolSuggestions() {
+  const listEl = document.getElementById("toolSuggestions");
+  const rowsEl = document.getElementById("dealToolRows");
+  if (!listEl || !rowsEl) return;
+
+  fieldSuggestionState.set("tool", {
+    input: null,
+    listEl,
+    home: listEl.parentElement,
+    activeIndex: -1,
+    trackDismissed: false,
+    trackPaused: false,
+  });
+
+  const bindToolInput = (input) => {
+    const state = fieldSuggestionState.get("tool");
+    if (state) state.input = input;
+  };
+
+  rowsEl.addEventListener("focusin", (e) => {
+    if (!e.target.matches("[data-tool-name]")) return;
+    bindToolInput(e.target);
+  });
+  rowsEl.addEventListener("input", (e) => {
+    if (e.target.matches("[data-tool-name]")) {
+      bindToolInput(e.target);
+      renderFieldSuggestions("tool");
+      collectDealToolRowsFromDom();
+      updateModalTitleTool();
+    }
+    if (e.target.matches("[data-tool-value], [data-tool-support]")) {
+      updateDealToolsTotal();
+    }
+  });
+  rowsEl.addEventListener(
+    "blur",
+    (e) => {
+      if (!e.target.matches("[data-tool-name]")) return;
+      setTimeout(() => closeFieldSuggestions("tool"), 150);
+    },
+    true
+  );
+  rowsEl.addEventListener("keydown", (e) => {
+    if (!e.target.matches("[data-tool-name]")) return;
+    bindToolInput(e.target);
+    const state = fieldSuggestionState.get("tool");
+    const items = state.listEl.querySelectorAll(".combobox-suggestion");
+    const isOpen = !state.listEl.hidden && items.length > 0;
+
+    if (e.key === "ArrowDown" && isOpen) {
+      e.preventDefault();
+      highlightFieldSuggestion("tool", Math.min(state.activeIndex + 1, items.length - 1));
+    } else if (e.key === "ArrowUp" && isOpen) {
+      e.preventDefault();
+      highlightFieldSuggestion("tool", Math.max(state.activeIndex - 1, 0));
+    } else if (e.key === "Enter" && isOpen && state.activeIndex >= 0) {
+      e.preventDefault();
+      selectFieldSuggestion("tool", items[state.activeIndex].dataset.value);
+    } else if (e.key === "Escape" && isOpen) {
+      e.preventDefault();
+      closeFieldSuggestions("tool");
+    }
+  });
+}
+
 function setupFieldSuggestions(fieldKey, { trackDismissed = false, trackPaused = false } = {}) {
   const input = form.elements[fieldKey];
   const listEl = document.getElementById(`${fieldKey}Suggestions`);
@@ -2201,8 +2607,8 @@ function setupFieldSuggestions(fieldKey, { trackDismissed = false, trackPaused =
 
 setupFieldSuggestions("company", { trackDismissed: true, trackPaused: true });
 setupFieldSuggestions("industry");
-setupFieldSuggestions("tool");
 setupFieldSuggestions("owner");
+setupToolSuggestions();
 document.addEventListener("scroll", repositionOpenFieldSuggestions, true);
 window.addEventListener("resize", repositionOpenFieldSuggestions);
 
@@ -2210,6 +2616,11 @@ function matchesFilters(deal) {
   return FILTER_FIELDS.every(({ key }) => {
     const selected = filters[key];
     if (selected.size === 0) return true;
+    if (key === "tool") {
+      const names = dealToolNames(deal);
+      if (!names.length) return selected.has(INCOMPLETE_FILTER);
+      return names.some((name) => selected.has(name));
+    }
     const value = (deal[key] || "").trim();
     if (!value) return selected.has(INCOMPLETE_FILTER);
     return selected.has(value);
@@ -6465,6 +6876,7 @@ function dealLastUpdateSummary(deal) {
       !isValueNote(note) &&
       !isMilestoneNote(note) &&
       !isToolFileNote(note) &&
+      !isDealToolsNote(note) &&
       String(note.text || "").trim()
     )
     .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
@@ -7781,23 +8193,11 @@ function syncContractFileButton(btn, details = {}) {
 }
 
 function syncToolFileButton() {
-  syncAttachedFileButton(dealToolFileBtn, {
-    fileName: modalToolFileName,
-    path: modalToolFilePath,
-    pendingFile: modalToolFile,
-    emptyLabel: "Upload document",
-    emptyTitle: "Upload document (PDF or Word)",
-    openNoun: "document",
-  });
+  renderDealToolRows();
 }
 
 function resetDealToolFileState(deal = null) {
-  const stored = toolFileFromNotes(deal?.notes);
-  modalToolFile = null;
-  modalToolFilePath = stored.path;
-  modalToolFileName = stored.fileName;
-  if (dealToolFileInput) dealToolFileInput.value = "";
-  syncToolFileButton();
+  loadDealToolRows(deal);
 }
 
 function resetDealContractFileState(deal = null) {
@@ -7958,9 +8358,12 @@ function acceptContractFile(file, mode) {
     return;
   }
   if (mode === "tool") {
-    modalToolFile = file;
-    modalToolFileName = file.name;
-    syncToolFileButton();
+    collectDealToolRowsFromDom();
+    const row = modalToolRows.find((item) => item.id === modalToolPickId) || modalToolRows[0];
+    if (!row) return;
+    row.pendingFile = file;
+    row.fileName = file.name;
+    renderDealToolRows();
     return;
   }
   modalContractFile = file;
@@ -8005,21 +8408,47 @@ dealContractFileInput?.addEventListener("change", () => {
   dealContractFileInput.value = "";
 });
 
-dealToolFileBtn?.addEventListener("click", (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  const hasFile = Boolean(modalToolFile || modalToolFilePath);
-  if (hasFile && (modalReadOnly || !e.shiftKey)) {
-    openContractPreview({
-      pendingFile: modalToolFile,
-      path: modalToolFilePath,
-      fileName: modalToolFileName,
-      noun: "document",
-    });
+dealToolRowsEl?.addEventListener("click", (e) => {
+  const fileBtn = e.target.closest("[data-tool-file]");
+  if (fileBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    collectDealToolRowsFromDom();
+    const row = modalToolRows.find((item) => item.id === fileBtn.dataset.toolFile);
+    if (!row) return;
+    modalToolPickId = row.id;
+    const hasFile = Boolean(row.pendingFile || row.filePath);
+    if (hasFile && (modalReadOnly || !e.shiftKey)) {
+      openContractPreview({
+        pendingFile: row.pendingFile,
+        path: row.filePath,
+        fileName: row.fileName,
+        noun: "document",
+      });
+      return;
+    }
+    if (modalReadOnly) return;
+    dealToolFileInput?.click();
     return;
   }
+
+  const removeBtn = e.target.closest("[data-tool-remove]");
+  if (!removeBtn || modalReadOnly) return;
+  collectDealToolRowsFromDom();
+  if (modalToolRows.length < 2) return;
+  modalToolRows = modalToolRows.filter((row) => row.id !== removeBtn.dataset.toolRemove);
+  renderDealToolRows();
+  updateModalTitleTool();
+});
+
+addDealToolBtn?.addEventListener("click", () => {
   if (modalReadOnly) return;
-  dealToolFileInput?.click();
+  collectDealToolRowsFromDom();
+  modalToolRows.push(normalizeToolRow());
+  renderDealToolRows();
+  const lastName = dealToolRowsEl?.querySelector(".deal-tool-row:last-child [data-tool-name]");
+  lastName?.focus();
+  addDealToolBtn.scrollIntoView({ block: "nearest" });
 });
 
 dealToolFileInput?.addEventListener("change", () => {
@@ -8377,7 +8806,8 @@ function serializeModalTasks() {
 
 function updateModalTitleTool() {
   const company = form.elements.company.value.trim();
-  const tool = form.elements.tool.value.trim();
+  collectDealToolRowsFromDom();
+  const tool = modalToolRows.map((row) => row.name.trim()).filter(Boolean).join(" · ");
   modalTitleCompany.hidden = !company;
   modalTitleCompany.textContent = company;
   modalTitleTool.hidden = !tool;
@@ -8779,7 +9209,8 @@ function renderActivityNotes() {
       !isBriefNote(note) &&
       !isValueNote(note) &&
       !isMilestoneNote(note) &&
-      !isToolFileNote(note)
+      !isToolFileNote(note) &&
+      !isDealToolsNote(note)
   );
   const sorted = [...activityEntries].sort((a, b) => {
     const aBirth = isDealCreationNote(a) ? 1 : 0;
@@ -10405,10 +10836,6 @@ function openModal({
 
   // Reset first so later-rendered task inputs are not wiped back to empty defaults.
   form.reset();
-  form.elements.value.value = deal ? deal.value : DEFAULT_VALUE;
-  if (form.elements.supportMonthly) {
-    form.elements.supportMonthly.value = deal?.supportMonthly ? deal.supportMonthly : "";
-  }
 
   if (deal) {
     form.elements.company.value = deal.company || "";
@@ -10416,7 +10843,6 @@ function openModal({
     form.elements.phone.value = deal.phone || "";
     form.elements.email.value = deal.email || "";
     form.elements.industry.value = deal.industry || "";
-    form.elements.tool.value = deal.tool || "";
     form.elements.owner.value = deal.owner || "";
     dealBriefInput.value = briefNoteText(deal.notes);
     dealValueInput.value = valueNoteText(deal.notes);
@@ -10525,9 +10951,13 @@ function applyModalReadOnly(isReadOnly) {
     // Keep preview available in read-only; only block choosing a new file.
     dealContractFileBtn.disabled = false;
   }
-  if (dealToolFileBtn) dealToolFileBtn.disabled = false;
+  dealToolRowsEl?.querySelectorAll("[data-tool-file]").forEach((btn) => {
+    btn.disabled = false;
+  });
+  if (addDealToolBtn) addDealToolBtn.hidden = isReadOnly;
   mountComposerTaskTypePicker();
   renderDealMilestones();
+  renderDealToolRows();
   cancelBtn.textContent = isReadOnly ? "Close" : "Cancel";
 }
 
@@ -10840,23 +11270,43 @@ async function saveDealFromForm() {
   }
 
   const fileDealId = editingId || draftDealId || crypto.randomUUID();
+  collectDealToolRowsFromDom();
+  const savedTools = [];
   try {
-    const uploaded = await ensureContractFileUploaded(fileDealId, {
-      pendingFile: modalToolFile,
-      path: modalToolFilePath,
-      fileName: modalToolFileName,
-      label: "Document",
-    });
-    modalToolFile = null;
-    modalToolFilePath = uploaded.path;
-    modalToolFileName = uploaded.fileName;
-    syncToolFileNote(uploaded.path, uploaded.fileName);
-    syncToolFileButton();
+    for (const row of modalToolRows) {
+      const name = toTitleCase(row.name);
+      const value = Number(row.value) || 0;
+      const supportMonthly = parseSupportMonthly(row.supportMonthly);
+      if (!name && !value && !supportMonthly && !row.pendingFile && !row.filePath) continue;
+      const uploaded = await ensureContractFileUploaded(fileDealId, {
+        pendingFile: row.pendingFile,
+        path: row.filePath,
+        fileName: row.fileName,
+        label: "Document",
+      });
+      row.pendingFile = null;
+      row.filePath = uploaded.path;
+      row.fileName = uploaded.fileName;
+      savedTools.push({
+        name,
+        value,
+        supportMonthly,
+        filePath: uploaded.path,
+        fileName: uploaded.fileName,
+      });
+    }
   } catch (err) {
     console.error(err);
     showSyncStatus(`Could not save document${syncErrorDetail(err)}`, true, true);
     return;
   }
+
+  const toolLabel = savedTools.map((row) => row.name).filter(Boolean).join(" · ");
+  const toolValue = savedTools.reduce((sum, row) => sum + (Number(row.value) || 0), 0);
+  const toolSupport = savedTools.reduce((sum, row) => sum + (Number(row.supportMonthly) || 0), 0);
+  const firstToolFile = savedTools.find((row) => row.filePath || row.fileName);
+  syncDealToolsNote(savedTools);
+  syncToolFileNote(firstToolFile?.filePath || "", firstToolFile?.fileName || "");
 
   syncBriefNote();
   syncValueNote();
@@ -10867,9 +11317,9 @@ async function saveDealFromForm() {
     phone: form.elements.phone.value.trim(),
     email: form.elements.email.value.trim(),
     industry: toTitleCase(form.elements.industry.value),
-    tool: toTitleCase(form.elements.tool.value),
-    value: Number(form.elements.value.value) || 0,
-    supportMonthly: parseSupportMonthly(form.elements.supportMonthly?.value),
+    tool: toolLabel,
+    value: toolValue,
+    supportMonthly: toolSupport,
     owner: toTitleCase(form.elements.owner.value),
     notes: modalNotes
       .map((note) => {
@@ -10995,7 +11445,12 @@ async function saveDealFromForm() {
 function revealInvalidDealField() {
   const company = form.elements.company;
   const email = form.elements.email;
-  const value = form.elements.value;
+  const valueInputs = [...(dealToolRowsEl?.querySelectorAll("[data-tool-value]") || [])];
+  valueInputs.forEach((input) => input.setCustomValidity(""));
+  const value = valueInputs.find((input) => {
+    const amount = parseDealAmount(input.value);
+    return !input.value.trim() || !Number.isFinite(amount) || amount < 0;
+  });
   const owner = form.elements.owner;
 
   if (!company.value.trim() || !company.checkValidity()) {
@@ -11012,7 +11467,11 @@ function revealInvalidDealField() {
     email.focus();
     return true;
   }
-  if (!value.checkValidity()) {
+  if (value) {
+    const amount = parseDealAmount(value.value);
+    value.setCustomValidity(
+      !value.value.trim() || !Number.isFinite(amount) || amount < 0 ? "Enter a valid value" : ""
+    );
     setModalPanel("deal");
     value.reportValidity();
     value.focus();
@@ -11047,7 +11506,6 @@ form.addEventListener("submit", async (e) => {
   }
 });
 
-form.elements.tool.addEventListener("input", updateModalTitleTool);
 form.elements.company.addEventListener("input", () => {
   updateModalTitleTool();
   if (!companyHistoryFields.hidden) renderCompanyHistory();
