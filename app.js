@@ -6276,6 +6276,15 @@ function sumDealValue(list) {
   return list.reduce((sum, deal) => sum + (Number(deal.value) || 0), 0);
 }
 
+/** Sales value plus one year of service support. */
+function dealMoneyWithSupport(deal) {
+  return (Number(deal?.value) || 0) + annualSupportValue(deal);
+}
+
+function sumDealMoneyWithSupport(list) {
+  return list.reduce((sum, deal) => sum + dealMoneyWithSupport(deal), 0);
+}
+
 function getDismissedDealsMatchingFilters() {
   return getDismissedDeals().filter((deal) => matchesFilters(deal) && matchesSearch(deal));
 }
@@ -6689,6 +6698,13 @@ function getOutreachSnapshot() {
   const rows = population.map(describeOutreachDeal).filter((row) => row.touchedAt != null);
   const committed = rows.filter((row) => row.segment === "committed").length;
   const interestedOnly = rows.filter((row) => row.segment === "interestedOnly").length;
+  const moneyRows = rows.filter((row) => isMoneyOutcomeDeal(row.deal));
+  const committedValue = sumDealMoneyWithSupport(
+    moneyRows.filter((row) => row.deal.stage === "committed" || row.deal.stage === "paid").map((row) => row.deal)
+  );
+  const failedValue = sumDealMoneyWithSupport(
+    moneyRows.filter((row) => row.deal.stage === "failed").map((row) => row.deal)
+  );
   return {
     months: buildOutreachMonths(rows),
     mode: trendBucketMode,
@@ -6698,8 +6714,16 @@ function getOutreachSnapshot() {
       interested: interestedOnly + committed,
       committed,
       totalCards: population.length,
+      committedValue,
+      failedValue,
     },
   };
+}
+
+/** Touched deals still in Committed, Paid, or Failed. Dismissed cards stay out. */
+function isMoneyOutcomeDeal(deal) {
+  if (!deal || deal.stage === "dismissed" || deal.dismissedAt) return false;
+  return deal.stage === "committed" || deal.stage === "paid" || deal.stage === "failed";
 }
 
 /* Click-to-drill-down for the outreach chart and KPI tiles.
@@ -6755,6 +6779,7 @@ function outreachRowsForKpi(rows, kpi) {
   if (kpi === "interest") {
     return list.filter((row) => row.segment === "committed" || row.segment === "interestedOnly");
   }
+  if (kpi === "money") return list.filter((row) => isMoneyOutcomeDeal(row.deal));
   return list.slice();
 }
 
@@ -6906,6 +6931,7 @@ function dashDrillTitle(snapshot) {
   if (dashDrill.stage !== "all") bucket = `${dashDrillSegmentLabel(dashDrill.stage)} deals`;
   else if (dashDrill.kind === "kpi" && dashDrill.kpi === "interest") bucket = "Interested or Committed";
   else if (dashDrill.kind === "kpi" && dashDrill.kpi === "commit") bucket = "Committed";
+  else if (dashDrill.kind === "kpi" && dashDrill.kpi === "money") bucket = "Committed vs. Failed";
   if (dashDrill.kind === "month") {
     const month = snapshot.months.find((item) => monthIndex(item.start) === dashDrill.monthIndex);
     const when = month ? formatMonthYear(month.start) : "Selected month";
@@ -7721,7 +7747,8 @@ function renderDashKpiColumn() {
   const touchedWord = kpis.touched === 1 ? "deal" : "deals";
   const interestedWord = kpis.interested === 1 ? "deal" : "deals";
   const share = kpis.totalCards ? `${Math.round((kpis.touched / kpis.totalCards) * 100)}%` : "0%";
-  column.append(
+  const split = dashEl("div", "dash-kpi-split");
+  split.append(
     renderDashKpiTile({
       modifier: "dash-kpi-headline",
       label: "Commit rate · headline",
@@ -7731,6 +7758,10 @@ function renderDashKpiColumn() {
         : "No touched deals yet",
       drillKpi: kpis.touched ? "commit" : null,
     }),
+    renderDashMoneyTile(kpis)
+  );
+  column.append(
+    split,
     renderDashKpiTile({
       label: "Interest rate",
       value: formatKpiPct(kpis.interested, kpis.touched),
@@ -7754,6 +7785,85 @@ function renderDashKpiColumn() {
     })
   );
   return column;
+}
+
+function renderDashMoneyTile(kpis) {
+  const committedValue = Number(kpis.committedValue) || 0;
+  const failedValue = Number(kpis.failedValue) || 0;
+  const total = committedValue + failedValue;
+  const wonPct = total ? Math.round((committedValue / total) * 100) : null;
+  const lostPct = wonPct == null ? null : 100 - wonPct;
+  const card = dashCard("dash-kpi dash-kpi-money");
+  const canDrill = total > 0;
+  if (canDrill) {
+    const selected = dashDrill?.kind === "kpi" && dashDrill.kpi === "money";
+    card.classList.add("is-clickable");
+    card.classList.toggle("is-selected", selected);
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-pressed", selected ? "true" : "false");
+    card.setAttribute(
+      "aria-label",
+      `Committed vs. Failed, including service ARR: ${wonPct}% won, ${fmtEuro.format(committedValue)} committed, ${fmtEuro.format(failedValue)} failed. Click to inspect deals.`
+    );
+    const activate = (event) => {
+      lockDashTrendTip(event);
+      openDashDrillKpi("money");
+    };
+    card.addEventListener("click", activate);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+  }
+
+  const head = dashEl("div", "dash-kpi-head");
+  const title = dashEl("h2", "dash-label", "Committed vs. Failed ");
+  title.append(dashEl("span", "dash-label-note", "(incl. service ARR)"));
+  head.append(title);
+  if (canDrill) {
+    const cue = dashEl("span", "dash-kpi-cue", "↗");
+    cue.setAttribute("aria-hidden", "true");
+    head.append(cue);
+  }
+
+  const rates = dashEl("div", "dash-money-rates");
+  const won = dashEl("p", "dash-money-rate is-won", wonPct == null ? "—" : `${wonPct}% won`);
+  const lost = dashEl("p", "dash-money-rate is-lost", lostPct == null ? "" : `lost ${lostPct}%`);
+  rates.append(won, lost);
+
+  const bar = dashEl("div", "dash-money-bar");
+  bar.setAttribute("role", "img");
+  bar.setAttribute(
+    "aria-label",
+    total
+      ? `Committed ${fmtEuro.format(committedValue)}, failed ${fmtEuro.format(failedValue)}, including service ARR`
+      : "No committed or failed money yet"
+  );
+  const track = dashEl("div", "dash-money-track");
+  if (total) {
+    const wonFill = dashEl("span", "dash-money-fill is-won");
+    const lostFill = dashEl("span", "dash-money-fill is-lost");
+    wonFill.style.width = `${(committedValue / total) * 100}%`;
+    lostFill.style.width = `${(failedValue / total) * 100}%`;
+    track.append(wonFill, lostFill);
+  }
+  const tick = dashEl("span", "dash-money-tick");
+  tick.setAttribute("aria-hidden", "true");
+  bar.append(track, tick);
+
+  const amounts = dashEl("div", "dash-money-amounts");
+  amounts.append(
+    dashEl("span", "dash-money-amount is-won", `Committed · ${fmtEuro.format(committedValue)}`),
+    dashEl("span", "dash-money-mid", "50/50"),
+    dashEl("span", "dash-money-amount is-lost", `Failed · ${fmtEuro.format(failedValue)}`)
+  );
+
+  card.append(head, rates, bar, amounts);
+  if (!total) card.append(dashEl("p", "dash-note", "No committed or failed money yet"));
+  return card;
 }
 
 function renderDashKpiTile({ modifier, label, value, sub, drillKpi = null }) {

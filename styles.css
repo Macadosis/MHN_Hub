@@ -2605,7 +2605,7 @@ body.is-card-dragging .card {
 
 .dashboard-upper {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(240px, 0.72fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(380px, 1fr);
   gap: 12px;
   align-items: start;
 }
@@ -2680,6 +2680,125 @@ body.is-card-dragging .card {
 
 .dash-kpi-headline.is-selected {
   border-color: var(--accent);
+}
+
+.dash-kpi-split {
+  display: grid;
+  grid-template-columns: minmax(132px, 0.82fr) minmax(0, 1.18fr);
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.dash-kpi-split .dash-kpi {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.dash-kpi-split .dash-kpi-headline {
+  border-right: 1px solid #d5e4d9;
+}
+
+.dash-kpi-split .dash-kpi.is-clickable:hover,
+.dash-kpi-split .dash-kpi.is-clickable:focus-visible,
+.dash-kpi-split .dash-kpi.is-selected {
+  box-shadow: none;
+}
+
+.dash-kpi-money .dash-label { color: var(--ink-faint); }
+
+.dash-label-note {
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.dash-money-rates {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.dash-money-rate {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.dash-money-rate.is-won {
+  font-size: 28px;
+  color: var(--commit-line);
+}
+
+.dash-money-rate.is-lost {
+  font-size: 15px;
+  color: #8f7d79;
+}
+
+.dash-money-bar {
+  position: relative;
+  margin-top: 12px;
+  padding: 3px 0;
+}
+
+.dash-money-track {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  background: #efece4;
+  overflow: hidden;
+}
+
+.dash-money-fill { height: 100%; }
+.dash-money-fill.is-won { background: var(--stage-committed); }
+.dash-money-fill.is-lost { background: #a08a86; }
+
+.dash-money-fill.is-won + .dash-money-fill.is-lost {
+  box-shadow: -2px 0 0 #fff;
+}
+
+.dash-money-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: #8a877e;
+  transform: translateX(-50%);
+}
+
+.dash-money-amounts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.dash-money-amount.is-won { color: var(--commit-line); }
+.dash-money-amount.is-lost { text-align: right; color: #8f7d79; }
+.dash-money-mid {
+  color: var(--ink-faint);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 520px) {
+  .dash-kpi-split { grid-template-columns: minmax(0, 1fr); }
+  .dash-kpi-split .dash-kpi-headline {
+    border-right: 0;
+    border-bottom: 1px solid #d5e4d9;
+  }
 }
 
 .dash-drill {
